@@ -1,9 +1,10 @@
-import { useEffect,useRef,useState,type FormEvent } from "react";
+import { useEffect,useLayoutEffect,useRef,useState,type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api,type User } from "../lib/api";
 import { Button,Card,Input,Select } from "../components/ui";
 import { MicPreflight } from "../components/MicPreflight";
-import { MeetingSummary } from "../components/MeetingSummary";
+import { MeetingActions,type MeetingAction } from "../components/MeetingActions";
+import { MeetingSummary,copyMeetingSummary,copyMeetingText } from "../components/MeetingSummary";
 import { openMeetingCapture, type MeetingCapture } from "../lib/recorder/meeting-capture";
 import { RecordingEngine } from "../lib/recorder/recorder";
 import { scanRecoverable,resumeUploads } from "../lib/recorder/recovery";
@@ -15,8 +16,17 @@ type Track={id:string;at:number;ready:boolean;uploaded:number;finalized?:number;
 type Detail={id:string;title:string;started:number;stopped:number|null;interrupted:boolean;template:string;summary:string|null;summaryState:string;error:string|null;asrConfigured:boolean;summaryConfigured:boolean;lines:Line[];lineCursor?:number;lineDelta?:boolean;lineRevision?:string;rebuild?:{status:"running"|"ready"|"failed";processed:number;total:number;error?:string|null};previousVersion?:string;finalPass?:{status:"draft"|"waiting_archive"|"running"|"ready"|"failed";error?:string|null};archive?:{status:"queued"|"sealing"|"ready"|"failed";error?:string|null};partial?:Line[];tracks:Track[];pendingAudio:number;asrError?:string};
 type Settings={asrMode?:"local"|"cloud";asrKind?:"multipart"|"bailian-audio"|"bailian-stream";summaryKind?:"chat"|"bailian-app"|"bailian-managed";asrUrl?:string;asrModel?:string;language?:string;summaryUrl?:string;summaryModel?:string;template?:string;hasAsrKey?:boolean;hasSummaryKey?:boolean};
 type Start={id:string;sessionId:string;token:string;started:number;serverNow:number};
+type Native={id:string;started:number;phase:"starting"|"recording"|"saving"|"finished"|"failed";linked:boolean;note:string|null;parts:number};
 type Live={id:string;engine:RecordingEngine;capture:MeetingCapture;release:()=>void;started:number;stopping:boolean;lastAudioAt:number;captureGap:boolean};
 const M="/api/local/meetings";
+const inApp=window.location.port==="4122";
+const chatKey="james-ears-chat-bridge";
+const currentBridge=()=>{
+ if(!inApp||window.parent===window)return "";
+ const nonce=new URLSearchParams(window.location.search).get("bridge");
+ if(nonce&&/^[0-9a-f-]{36}$/i.test(nonce)){sessionStorage.setItem(chatKey,nonce);return nonce;}
+ return sessionStorage.getItem(chatKey)||"";
+};
 const STOP_PENDING="tributary-solo-stop-v1";
 const HOUR_LIMIT=4*3600000;
 const timecode=(ms:number)=>new Date(Math.max(0,ms)).toISOString().slice(11,19);
@@ -49,6 +59,9 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
  const [phase,setPhase]=useState<"idle"|"starting"|"recording"|"stopping">("idle");
  const [status,setStatus]=useState("");
  const [signal,setSignal]=useState<"checking"|"sound"|"quiet"|"stalled">("checking");
+ const native=useRef<Native|null>(null);
+ const nativeBusy=useRef(false);
+ const [nativeNow,setNativeNow]=useState<Native|null>(null);
  const quietFrames=useRef(0);
  const [micLabel,setMicLabel]=useState("");
  const [error,setError]=useState("");
@@ -58,9 +71,84 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
  const [settings,setSettings]=useState<Settings|null>(null);
  const [settingsError,setSettingsError]=useState("");
  const [showAll,setShowAll]=useState(false);
+ const [showTemplate,setShowTemplate]=useState(false);
+ const [showName,setShowName]=useState(false);
+ const historyPreference="james-ears-history-v2";
+ const narrowQuery=inApp?"(max-width: 560px)":"(max-width: 760px)";
+ const isNarrow=()=>window.matchMedia(narrowQuery).matches;
+ const [narrow,setNarrow]=useState(isNarrow);
+ const [showHistory,setShowHistory]=useState(()=>window.location.hash==="#recordings"||(!isNarrow()&&localStorage.getItem(historyPreference)!=="closed"));
+ const [chatBridge]=useState(currentBridge);
+ const [chatError,setChatError]=useState("");
+ const [chatLinking,setChatLinking]=useState(false);
+ const [actionNotice,setActionNotice]=useState("");
+ const actionTimer=useRef<number|undefined>(undefined);
+ const paper=useRef<HTMLDivElement>(null);
+ const [showAudio,setShowAudio]=useState(false);
+ const historyVisible=showHistory;
+ useEffect(()=>{
+   if(!chatBridge)return;
+   const receive=(e:MessageEvent)=>{
+    if(e.source!==window.parent||!e.data||e.data.type!=="ears-chat-status"||e.data.nonce!==chatBridge)return;
+    setChatLinking(e.data.status==="loading");
+    setChatError(e.data.status==="error"?(typeof e.data.message==="string"&&!/Desktop binding/i.test(e.data.message)?e.data.message.slice(0,160):"问答暂时断开。原文和总结不受影响。"):"");
+   };
+   window.addEventListener("message",receive);
+   window.parent.postMessage("james-ears-ready","*");
+   return ()=>window.removeEventListener("message",receive);
+ },[chatBridge]);
+ useEffect(()=>{
+   if(!chatBridge||!selected)return;
+   setChatError("");setChatLinking(false);
+   window.parent.postMessage({type:"ears-meeting-selected",nonce:chatBridge,meetingId:selected},"*");
+ },[selected,chatBridge]);
+ useEffect(()=>()=>window.clearTimeout(actionTimer.current),[]);
+ function notifyAction(message:string){
+   window.clearTimeout(actionTimer.current);setActionNotice(message);
+   actionTimer.current=window.setTimeout(()=>setActionNotice(""),3000);
+ }
+ const [query,setQuery]=useState("");
+ const [search,setSearch]=useState<{key:string;items:Entry[];more:boolean;fallback:boolean}|null>(null);
+ const [searchError,setSearchError]=useState("");
+ const [choice,setChoice]=useState<{id:string;tab:"summary"|"transcript"}|null>(null);
+ const pinned=useRef(true);
+ const pane=useRef<HTMLDivElement>(null);
+ const historyButton=useRef<HTMLButtonElement>(null);
+ const searchField=useRef<HTMLInputElement>(null);
+ const recordPanel=useRef<HTMLDivElement>(null);
+ const scrollByMeeting=useRef(new Map<string,number>());
+ useEffect(()=>{
+   const media=window.matchMedia(narrowQuery);
+   const resize=()=>{setNarrow(media.matches);setShowHistory(!media.matches&&localStorage.getItem(historyPreference)!=="closed");};
+   const hash=()=>{if(window.location.hash==="#recordings")setShowHistory(true);};
+   media.addEventListener("change",resize);window.addEventListener("hashchange",hash);
+   return ()=>{media.removeEventListener("change",resize);window.removeEventListener("hashchange",hash);};
+ },[]);
+ function toggleHistory(show:boolean,focusBack=false){
+   setShowHistory(show);
+   if(!narrow)localStorage.setItem(historyPreference,show?"open":"closed");
+   if(focusBack)requestAnimationFrame(()=>historyButton.current?.focus());
+   if(show&&narrow)requestAnimationFrame(()=>searchField.current?.focus());
+ }
+ useEffect(()=>{
+   const key=query.trim();setSearchError("");
+   if(!key){setSearch(null);return;}
+   const abort=new AbortController();
+   const timer=setTimeout(async()=>{
+     try {
+       const r=await fetch(M+"?q="+encodeURIComponent(key),{signal:abort.signal,cache:"no-store"});
+       if(!r.ok)throw new Error("搜索暂不可用");
+       const data=await r.json() as {meetings:Entry[];matchedQuery?:string;hasMore?:boolean};
+       if(data.matchedQuery===key)setSearch({key,items:data.meetings,more:!!data.hasMore,fallback:false});
+       else setSearch({key,items:data.meetings.filter(m=>(m.title+" "+new Date(m.started).toLocaleString("zh-CN",{hour12:false})).toLowerCase().includes(key.toLowerCase())),more:false,fallback:true});
+     }catch(e){if(!abort.signal.aborted)setSearchError(errorText(e));}
+   },190);
+   return ()=>{clearTimeout(timer);abort.abort();};
+ },[query]);
+ useEffect(()=>{setShowTemplate(false);setShowAudio(false);setChoice(null);setActionNotice("");},[selected]);
  const live=useRef<Live|null>(null), selection=useRef<string|null>(null), recovered=useRef(new Set<string>());
  const transcriptCursor=useRef<{id:string;seq:number;rev:string;fullAt:number}|null>(null);
- const updating=useRef(false), scroll=useRef<HTMLDivElement>(null), stopBusy=useRef(false);
+ const updating=useRef(false), stopBusy=useRef(false);
  useEffect(()=>{
    const md=navigator.mediaDevices;
    if(!md?.enumerateDevices)return;
@@ -140,9 +228,31 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
    return ()=>{clearInterval(timer);window.removeEventListener("online",online);window.removeEventListener("beforeunload",unload);};
  },[]);
  useEffect(()=>{if(detail?.id===selected&&!templateDirty)setTemplate(detail.template);},[detail?.id,detail?.template,selected,templateDirty]);
+ function applyNative(n:Native|null){
+   const previous=native.current;
+   native.current=n;
+   setNativeNow(n);
+   if(!n)return;
+   if(n.phase==="recording"){setMicLabel("Mac 麦克风");setElapsed(Date.now()-n.started);}
+   setPhase(n.phase==="saving"?"stopping":n.phase==="failed"||n.phase==="finished"?"idle":n.phase);
+   if(n.note)setStatus(n.note);
+   if(n.phase==="failed")setError(n.note||"麦克风没有开始录音。");
+   if(n.linked && (n.phase==="recording"||n.phase==="saving") && (!previous?.linked || previous.id!==n.id))focus(n.id);
+   if(n.phase==="finished"&&previous?.phase!=="finished")void refresh();
+ }
  useEffect(()=>{
-   const box=scroll.current;if(box&&phase==="recording")box.scrollTop=box.scrollHeight;
- },[detail?.lines.length,detail?.partial?.[0]?.text,phase]);
+   if(!inApp)return;
+   let removed=false;
+   const poll=async()=>{
+    if(nativeBusy.current)return;
+    try {const next=await api<Native|null>("/_ears/status");if(!removed&&!nativeBusy.current)applyNative(next);}
+    catch(e){if(!removed)setStatus("未连接本机录音组件："+errorText(e));}
+   };
+   void poll();
+   const timer=setInterval(()=>void poll(),900);
+   return ()=>{removed=true;clearInterval(timer);};
+ },[]);
+
  useEffect(()=>{
    if(phase!=="recording")return;
    const painted=setInterval(()=>void refresh(true),750);
@@ -166,6 +276,14 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
  }
  async function begin(existing?:Entry){
   if(live.current||phase!=="idle")return;
+  if(inApp){
+    if(nativeBusy.current)return;
+    nativeBusy.current=true;setPhase("starting");setStatus("");setError("");
+    try{applyNative(await api<Native>("/_ears/start",{body:{}}));}
+    catch(e){setPhase("idle");setError(errorText(e));}
+    finally{nativeBusy.current=false;}
+    return;
+  }
   if(localStorage.getItem(STOP_PENDING)){setError("上次停录还未收到服务确认，请等网络恢复。");return;}
   setPhase("starting");setError("");setHealth(null);setStatus("");setSignal("checking");quietFrames.current=0;setMicLabel("");
   let capture:MeetingCapture|undefined, release:(()=>void)|undefined, id:string|undefined;
@@ -211,6 +329,14 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
    setError("麦克风已断开，已采集的录音会保留。");void stop(true);
  }
  async function stop(interrupted:boolean){
+   if(inApp){
+    if(nativeBusy.current)return;
+    nativeBusy.current=true;setPhase("stopping");
+    try{applyNative(await api<Native>("/_ears/stop",{body:{}}));}
+    catch(e){setError(errorText(e));}
+    finally{nativeBusy.current=false;}
+    return;
+   }
    const r=live.current;if(!r||r.stopping)return;
    interrupted=interrupted||r.captureGap||(Date.now()-r.lastAudioAt>4500);
    r.stopping=true;setPhase("stopping");
@@ -277,58 +403,155 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
  const finalNotReady=!!d?.finalPass&&d.finalPass.status!=="ready";
  const summaryStage=!d?"尚未开始":!d.stopped?"录音结束后生成":d.finalPass?.status==="failed"?"原文未定稿":d.finalPass?.status==="waiting_archive"?"等待录音封存":d.finalPass?.status==="running"?"正在从录音定稿":d.rebuild?.status==="running"?"正在从录音重新转写":d.summaryState==="ready"?"已完成":d.summaryState==="running"?"生成中":d.summaryState==="pending_remote"?"百炼生成中":d.summaryState==="failed"?"生成失败":d.pendingAudio?"等待音频保存":!d.asrConfigured?"请先配置 ASR":!d.summaryConfigured?"请配置总结模型":waitingTranscript?"正在补齐原文":"等待自动总结";
  const visibleLines=showAll?d?.lines:d?.lines.slice(-180);
+ const activeCapture=phase!=="idle";
+ const tab=d?.stopped?(choice?.id===d.id?choice.tab:"summary"):"transcript";
+ const scrollKey=(d?.id??"empty")+":"+tab;
+ const searched=search?.key===query.trim()?search:null;
+ const historyItems=query.trim()?searched?.items??[]:list;
+ const transcriptText=()=>d?(d.interrupted?"【音频存在中断】\n":"")+d.lines.map(l=>timecode(l.at)+" "+l.text).join("\n"):"";
+ const onCopy=async(raw:boolean)=>{
+   try {
+    if(tab==="summary"&&d?.summary&&paper.current)notifyAction(await copyMeetingSummary(paper.current,d.summary,raw));
+    if(tab==="transcript"&&d?.lines.length){await copyMeetingText(transcriptText());notifyAction("已复制原文");}
+   }catch{notifyAction("复制未成功，可选中文字后复制。");}
+ };
+ const reveal=(kind:"audio"|"template")=>{
+   if(kind==="audio")setShowAudio(x=>!x);else setShowTemplate(x=>!x);
+   pane.current?.scrollTo({top:0});
+ };
+ const exportCurrent=()=>{
+   if(tab==="summary"&&d?.summary)download(d.title+"-总结.md",d.summary);
+   if(tab==="transcript"&&d?.lines.length)download(d.title+"-逐字稿.txt",transcriptText());
+ };
+ const canExport=!!(tab==="summary"?d?.summary:d?.stopped&&d.lines.length);
+ const actions:MeetingAction[]=d?(tab==="summary"?[
+  ...(d.summary?[{id:"text",label:"复制全文",run:()=>onCopy(false)},{id:"md",label:"复制 Markdown",run:()=>onCopy(true)},...(inApp?[{id:"save-summary",label:"导出总结",run:exportCurrent}]:[])]:[]),
+  {id:"template",label:showTemplate?"收起总结模板":"修改本场总结模板",run:()=>reveal("template")},
+ ]:[
+  ...(d.lines.length?[{id:"text",label:"复制原文",run:()=>onCopy(false)},...(inApp||!canExport?[{id:"save-lines",label:"导出原文",run:()=>download(d.title+"-逐字稿.txt",transcriptText())}]:[])]:[]),
+  ...(d.stopped&&(d.archive||d.tracks.some(t=>t.ready&&t.seconds>0))?[{id:"audio",label:showAudio?"收起录音":"回听与下载录音",run:()=>reveal("audio")}]:[]),
+  ...(!d.stopped?[{id:"template",label:showTemplate?"收起本场模板":"本场总结模板",run:()=>reveal("template")}]:[]),
+  ...(d.stopped&&!d.pendingAudio&&d.tracks.some(t=>t.ready&&t.uploaded>0)?[{id:"redo",label:"从录音重新转写",disabled:d.rebuild?.status==="running",run:rebuildTranscript}]:[]),
+  ...(d.previousVersion?[{id:"previous",label:"导出上一版",run:exportPrevious}]:[]),
+  ...(d.asrError?[{id:"retry",label:"补转失败段",run:()=>void api(M+"/"+d.id+"/retry",{body:{}}).then(()=>refresh()).catch(e=>setError(errorText(e)))}]:[]),
+ ]):[];
+ const routineStatus=status==="录音已保存在本机。"||status==="录制已结束，继续等待保存回执和原文。";
+
+ useLayoutEffect(()=>{
+   const box=pane.current;if(!box)return;
+   const previous=scrollByMeeting.current.get(scrollKey);
+   box.scrollTop=previous??0;
+   pinned.current=previous===undefined || box.scrollHeight-box.scrollTop-box.clientHeight<96;
+ },[scrollKey]);
+ useLayoutEffect(()=>{
+   const box=pane.current;if(box&&phase==="recording"&&tab==="transcript"&&pinned.current)box.scrollTop=box.scrollHeight;
+ },[d?.lines.length,d?.partial?.[0]?.text,phase,tab]);
+ function chooseTab(next:"summary"|"transcript") {
+   if(!d?.stopped)return;
+   setChoice({id:d.id,tab:next});setShowTemplate(false);
+ }
  return (
- <div lang="zh-CN" className="min-h-screen bg-ink text-gray-100">
-  <header className="border-b border-edge bg-panel/75"><div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-6 py-4">
-   <div><div className="text-xs font-semibold tracking-[0.26em] text-accent-2">TRIBUTARY · LOCAL</div><p className="mt-1 text-sm text-gray-400">{user.name}的个人录音台</p></div>
-   <div className="flex flex-wrap items-center gap-2"><Link to="/studios" className="rounded-lg px-3 py-2 text-sm text-gray-400 hover:bg-panel-2">原版工作室</Link><Button variant="ghost" disabled={!asrMode||switchingAsr} onClick={()=>void changeAsr()} title="点击切换转写方式，不改变总结模型">{switchingAsr?"切换中…":asrMode==="local"?"本地转写 · 切换":asrMode==="cloud"?"云端转写 · 切换":"转写方式"}</Button><Button variant="ghost" onClick={()=>void openSettings()}>模型与模板</Button><Button variant="ghost" onClick={onLogout} disabled={phase!=="idle"}>退出</Button></div>
-  </div></header>
-  <main className="mx-auto grid max-w-7xl items-start gap-6 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_280px]">
-  <div className="min-w-0 space-y-5">
-   <Card className="!rounded-2xl !p-6 sm:!p-8"><div className="mb-1 text-xs font-semibold tracking-widest text-accent-2">录音 · 原文 · 总结</div>
-    <h1 className="text-3xl font-bold tracking-tight">{d?.title||"记录一场会议"}</h1>
-    <p className="mt-2 text-sm text-gray-400">{phase==="recording"?"音频分片先保存在本机，再上传。":d?.stopped?"回看原文、下载录音，或换个模板重新总结。":"只录麦克风。需要录到网页声音时，请用扬声器外放。"}</p>
-    {phase==="recording"&&<div role="timer" className="mt-5 font-mono text-4xl tabular-nums text-white">● {timecode(elapsed)}</div>}
-    {phase==="idle"&&(!active||resumable)&&<div className="mt-3">
-     <button className="text-xs text-gray-400 hover:text-gray-200" type="button" onClick={()=>setShowAudioSettings(x=>!x)} aria-expanded={showAudioSettings}>音频设置</button>
-     <button type="button" className="ml-4 text-xs text-accent-2 hover:underline" onClick={()=>setPreflight(true)}>麦克风试录</button>
-     {showAudioSettings&&<label className="mt-2 block max-w-xs text-sm text-gray-300">麦克风
-       <Select value={mic} onChange={setMic} options={[{value:"",label:"系统默认输入"},...devices.map((d,i)=>({value:d.deviceId,label:d.label||("音频输入 "+(i+1))}))]}/></label>}
-    </div>}
-    {!active&&phase==="idle"&&<div className="mt-5 flex max-w-xl gap-3"><Input aria-label="下一场会议名称" placeholder="下一场会议名称（可选）" value={title} onChange={e=>setTitle(e.target.value)}/><Button className="shrink-0" onClick={()=>void begin()}>开始录音</Button></div>}
-    {phase==="starting"&&<p className="mt-5 text-sm text-accent-2">正在打开麦克风…</p>}
-    {phase==="recording"&&<p className="mt-2 text-xs text-gray-300">正在采集：{micLabel||"麦克风"}</p>}
-    {phase==="recording"&&signal==="stalled"&&<p role="alert" className="mt-3 text-sm text-rec">暂时没收到新的录音分片。已保存的录音不会丢；请保持本页开启，检查麦克风和电脑是否休眠。</p>}
-    {phase==="recording"&&signal==="quiet"&&<p role="status" className="mt-3 text-xs text-amber-300">麦克风暂未检测到声音。请说一句话，或确认扬声器没有静音。</p>}
-    {phase==="recording"&&signal==="sound"&&<p className="mt-2 text-xs text-green-400">麦克风已收到音频信号</p>}
-    {phase==="recording"&&<Button variant="rec" className="mt-5" onClick={()=>void stop(false)}>停止录音</Button>}
-    {active&&phase==="idle"&&!resumable&&<Button className="mt-5" onClick={()=>focus(active.id)}>查看未结束的录音</Button>}
-    {resumable&&<div className="mt-5 flex flex-wrap gap-2"><Button onClick={()=>void begin(active??undefined)} disabled={!active}>继续录一段</Button><Button variant="ghost" onClick={closeOrphan}>结束这场会议</Button></div>}
-    <div className="mt-6 grid grid-cols-3 gap-2 rounded-xl bg-ink/65 p-3 text-xs text-gray-400 sm:gap-4">
-      <div>录音<strong className="mt-1 block text-sm text-gray-200">{phase==="recording"?"采集中":d?.stopped?"已停止":active?"未确认结束":"未开始"}</strong></div>
-      <div>音频保存<strong className="mt-1 block text-sm text-gray-200">{health&&(phase==="recording"||!d?.stopped)?(health.queuedChunks+" 片待传"):d?.tracks.length?(d.pendingAudio?"待补传":"已保存"):"—"}</strong></div>
-      <div>原文<strong className="mt-1 block text-sm text-gray-200">{d?.lines.at(-1)?timecode(d.lines.at(-1)!.at):"—"}</strong></div>
+ <div lang="zh-CN" className={"meeting-shell ears-shell ears-fixed bg-ink text-gray-100"+(inApp?" ears-embedded":"")}>
+  <header className="ears-bar"><div className="ears-bar-inner">
+   <div className="flex min-w-0 items-center gap-2.5">
+    <button ref={historyButton} className="ears-rail-toggle" type="button" aria-label={historyVisible?"收起历史会议":"展开历史会议"} aria-controls="recordings" aria-expanded={historyVisible} onClick={()=>toggleHistory(!showHistory)}>
+     <svg viewBox="0 0 20 20" aria-hidden="true" fill="none"><rect x="2.75" y="3.75" width="14.5" height="12.5" rx="2" stroke="currentColor" strokeWidth="1.5"/><path d="M7.25 4v12" stroke="currentColor" strokeWidth="1.5"/></svg>
+    </button>
+    <span className="ears-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 12h3l2-6 3 12 3-10 2 4h5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg></span>
+    <span className="truncate text-[15px] font-semibold">AIPROS 聆听</span>
+   </div>
+   <div className="ears-top-actions">
+   <details className="meeting-menu">
+    <summary aria-label="打开设置" className="cursor-pointer rounded-lg px-3 py-2 text-sm font-medium">设置 <span aria-hidden="true">⌄</span></summary>
+    <div className="meeting-menu-panel">
+     <p className="px-3 pb-2 pt-1 text-xs text-gray-400">{user.name} · 个人录音台</p>
+     {!inApp&&<><button onClick={()=>{setShowAudioSettings(true);recordPanel.current?.scrollIntoView({block:"start"});}}>音频来源</button>
+     <button onClick={()=>setPreflight(true)}>麦克风试录</button></>}
+     <button disabled={phase!=="idle"||!!active} onClick={()=>{setShowName(true);requestAnimationFrame(()=>pane.current?.scrollTo({top:0}));}}>下一场会议命名</button>
+     <button onClick={()=>void openSettings()}>模型与默认模板</button>
+     <button disabled={!asrMode||switchingAsr||phase!=="idle"} onClick={()=>void changeAsr()}>{switchingAsr?"切换中…":asrMode==="local"?"本地转写 · 切换":asrMode==="cloud"?"云端转写 · 切换":"转写方式"}</button>
+     {window.top===window.self&&<Link to="/studios">原版工作室</Link>}
+     <button onClick={()=>{if(chatBridge)window.parent.postMessage({type:"ears-meeting-selected",nonce:chatBridge,meetingId:null},"*");onLogout();}} disabled={phase!=="idle"}>退出登录</button>
     </div>
-    {error&&<p className="mt-3 text-sm text-rec" role="alert">{error}</p>}
-    {status&&<p className="mt-3 text-xs text-gray-400" role="status">{status}</p>}
-   </Card>
-   <Card className="!rounded-2xl !p-6"><div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-xl font-semibold">{d?.finalPass?.status==="ready"?"定稿原文":d?.finalPass?"会中草稿":"实时原文"}</h2><div className="flex flex-wrap gap-2">
-     {!!d?.stopped&&!d.pendingAudio&&d.tracks.some(t=>t.ready&&t.uploaded>0)&&<Button variant="ghost" disabled={d.rebuild?.status==="running"} onClick={()=>void rebuildTranscript()}>从录音重新转写</Button>}
-     {d?.previousVersion&&<Button variant="ghost" onClick={()=>void exportPrevious()}>导出上一版</Button>}
-     {d?.asrError&&<Button variant="ghost" onClick={()=>void api(M+"/"+d.id+"/retry",{body:{}}).then(()=>refresh()).catch(e=>setError(errorText(e)))}>补转失败段</Button>}
-     {!!d?.lines.length&&<Button variant="ghost" onClick={()=>download(d.title+"-逐字稿.txt",(d.interrupted?"【音频存在中断】\n":"")+d.lines.map(l=>timecode(l.at)+" "+l.text).join("\n"))}>导出原文</Button>}
-   </div></div>
+   </details>
+   </div>
+  </div></header>
+  <main className={"ears-main-frame "+(historyVisible?"ears-with-history":"")}>
+   {narrow&&historyVisible&&<button className="ears-drawer-shade" type="button" aria-label="关闭历史侧栏" onClick={()=>toggleHistory(false,true)}/>}
+   {historyVisible&&<aside id="recordings" className="ears-history-rail" aria-label="历史会议" onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();toggleHistory(false,true);}}}>
+    <div className="ears-history-head">
+     <div className="flex items-center justify-between gap-2"><h2 className="text-sm font-semibold">历史会议</h2><button type="button" className="ears-rail-toggle" aria-label="关闭历史会议侧栏" onClick={()=>toggleHistory(false,true)}>×</button></div>
+     <label className="ears-search">
+      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="8.75" cy="8.75" r="4.75" stroke="currentColor" strokeWidth="1.5"/><path d="m12.2 12.2 3.3 3.3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg>
+      <input ref={searchField} type="search" aria-label="搜索会议" placeholder="会议名或日期" maxLength={120} value={query} onChange={e=>setQuery(e.target.value)}/>
+     </label>
+    </div>
+    <div className="ears-history-scroll" role="region" aria-label="历史会议列表">
+     {query.trim()&&(searchError?<p className="ears-history-note" role="alert">{searchError}</p>:!searched?<p className="ears-history-note" role="status">正在搜索…</p>:searched.items.length===0?<p className="ears-history-note">没有匹配的会议。</p>:null)}
+     {searched?.fallback&&<p className="ears-history-note">暂时仅搜索最近会议。</p>}
+     {historyItems.map(m=><button key={m.id} aria-current={selected===m.id?"page":undefined} disabled={activeCapture&&selected!==m.id} onClick={()=>{if(selection.current!==m.id)focus(m.id);if(narrow)toggleHistory(false,true);}} className={"ears-history-item "+(selected===m.id?"selected":"")}>
+      <span className="block truncate font-medium">{m.title}</span><time className="mt-1 block truncate text-xs text-gray-400" dateTime={new Date(m.started).toISOString()}>{new Date(m.started).toLocaleString("zh-CN",{hour12:false})} · {m.stopped?"已结束":"未结束"}</time></button>)}
+     {!query.trim()&&!list.length&&<p className="ears-history-note">录完的会议会出现在这里。</p>}
+     {searched?.more&&<p className="ears-history-note">显示前 60 条，输入更具体的名称或日期可缩小范围。</p>}
+    </div>
+   </aside>}
+   <section className="ears-current">
+    <header className="ears-doc-head" ref={recordPanel}>
+     <div className="ears-title-row">
+      <div className="min-w-0">
+       <div className="meeting-eyebrow"><span aria-hidden="true" className={phase==="recording"?"ears-state live":"ears-state"}></span>{phase==="recording"?"正在录音":phase==="starting"?"正在启动":phase==="stopping"?"正在保存":resumable?"录音未结束":d?.stopped?"会议记录":"会议录音"}{phase==="recording"&&<span role="timer" className="ml-2 font-mono tabular-nums">{timecode(elapsed)}</span>}</div>
+       <h1 className="ears-meeting-title" title={d?.title}>{d?.title||"开始一场记录"}</h1>
+      </div>
+      <div className="ears-doc-actions">
+     {!active&&phase==="idle"&&<Button className="ears-record" onClick={()=>void begin()}><svg aria-hidden="true" viewBox="0 0 20 20" fill="none"><rect x="7" y="2.5" width="6" height="10" rx="3" stroke="currentColor" strokeWidth="1.45"/><path d="M5 9.5a5 5 0 0 0 10 0M10 14.5v3" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round"/></svg>开始录音</Button>}
+     {phase==="recording"&&<Button variant="rec" onClick={()=>void stop(false)}>结束录音</Button>}
+     {active&&phase==="idle"&&!resumable&&<Button onClick={()=>focus(active.id)}>查看正在进行的录音</Button>}
+     {phase==="starting"&&<p className="text-sm text-accent-2" role="status">正在打开麦克风… {inApp&&<small>首次请查看 macOS 权限提示</small>}</p>}
+     {phase==="stopping"&&<p className="text-sm text-accent-2" role="status">正在保存录音…</p>}
+
+      </div>
+     </div>
+     {d&&<div className="ears-subnav">
+      <div role="tablist" aria-label="会议内容" className="ears-tabs" onKeyDown={e=>{if(d.stopped&&["ArrowLeft","ArrowRight","Home","End"].includes(e.key)){e.preventDefault();const next=e.key==="Home"?"summary":e.key==="End"?"transcript":tab==="summary"?"transcript":"summary";chooseTab(next);requestAnimationFrame(()=>document.getElementById("ears-tab-"+next)?.focus());}}}>
+       {d.stopped&&<button role="tab" type="button" id="ears-tab-summary" aria-selected={tab==="summary"} aria-controls="ears-document-pane" tabIndex={tab==="summary"?0:-1} onClick={()=>chooseTab("summary")}>会后总结</button>}
+       <button role="tab" type="button" id="ears-tab-transcript" aria-selected={tab==="transcript"} aria-controls="ears-document-pane" tabIndex={tab==="transcript"?0:-1} onClick={()=>chooseTab("transcript")}>{d.stopped?"原文":"实时原文"}</button>
+      </div>
+      <div className="ears-subtools">
+       {phase==="recording"&&<span className="ears-substatus">{inApp?(nativeNow?.parts?"正在保存":"等待音频"):signal==="stalled"?"收音中断":signal==="quiet"?"暂未检测到声音":micLabel||"麦克风"}</span>}
+       {d.stopped&&<span className="ears-substatus">{tab==="summary"&&d.summaryState!=="ready"?summaryStage:d.pendingAudio?"音频待补传":d.archive?.status==="ready"?"录音已保存":"录音已结束"}</span>}
+       {!inApp&&canExport&&<button type="button" className="ears-export" onClick={exportCurrent}>{tab==="summary"?"导出总结":"导出原文"}</button>}
+       {chatLinking&&<span className="ears-substatus" role="status">问答连接中</span>}
+       {chatError&&<button type="button" className="ears-export" aria-label="重连会议问答" title={chatError} onClick={()=>{setChatError("");setChatLinking(true);window.parent.postMessage({type:"ears-meeting-selected",nonce:chatBridge,meetingId:selected},"*");}}>重连问答</button>}
+       <MeetingActions key={d.id+":"+tab} actions={actions} name={tab==="summary"?"总结操作":"原文操作"} notice={actionNotice}/>
+      </div>
+     </div>}
+    </header>
+    <div ref={pane} className="ears-pane-scroll" id="ears-document-pane" tabIndex={0} role={d?"tabpanel":undefined} aria-labelledby={d?"ears-tab-"+tab:undefined} onScroll={e=>{const el=e.currentTarget;scrollByMeeting.current.set(scrollKey,el.scrollTop);pinned.current=el.scrollHeight-el.scrollTop-el.clientHeight<96;}}>
+     <div className="ears-pane-inner">
+      {error&&<p className="ears-pane-notice text-rec" role="alert">{error}</p>}
+      {status&&!routineStatus&&<p className="ears-pane-notice text-gray-400" role="status">{status}</p>}
+      {phase==="recording"&&signal==="stalled"&&<p role="alert" className="ears-pane-notice text-rec">没有收到新音频，请检查麦克风，先不要关闭页面。</p>}
+      {resumable&&<div className="ears-pane-actions">{!inApp&&<Button onClick={()=>void begin(active??undefined)} disabled={!active}>继续录一段</Button>}<Button variant="ghost" onClick={closeOrphan}>结束这场会议</Button></div>}
+      {phase==="idle"&&!active&&(showName||showAudioSettings||!d)&&<div className="ears-session-options">
+       {!d&&<p className="ears-empty-copy">录制时看实时原文，结束后查看会后总结。当前仅录麦克风。</p>}
+       <button className="ears-quiet" onClick={()=>setShowName(!showName)} aria-expanded={showName}><span aria-hidden="true">{showName?"−":"+"}</span> {title||"添加会议名"}</button>
+       {showName&&<Input className="mt-2 max-w-sm" aria-label="下一场会议名称" placeholder="例如：项目周会" value={title} onChange={e=>setTitle(e.target.value)}/>}
+       {showAudioSettings&&<label className="mt-3 block max-w-xs text-sm">麦克风<Select value={mic} onChange={setMic} options={[{value:"",label:"系统默认输入"},...devices.map((m,i)=>({value:m.deviceId,label:m.label||("音频输入 "+(i+1))}))]}/></label>}
+      </div>}
+      {d&&tab==="transcript"&&<>
     {d?.interrupted&&<p className="mt-3 text-sm text-amber-300">录音曾中断；缺录区间不计为已有证据。</p>}
     {d?.asrError&&<p className="mt-3 text-sm text-rec">{d.asrError}</p>}
     {d?.finalPass?.status==="waiting_archive"&&<p className="mt-3 text-sm text-gray-400" role="status">会中草稿已保存。录音封存后，会自动用整场录音重转并定稿。</p>}
     {d?.finalPass?.status==="failed"&&!d.rebuild?.error&&<p className="mt-3 text-sm text-rec" role="alert">{d.finalPass.error}</p>}
     {d?.rebuild?.status==="running"&&<p className="mt-3 text-sm text-gray-400" role="status">正在用保存在本机的录音重转：{d.rebuild.processed} / {d.rebuild.total}。完整转写后才替换原文并重做总结。</p>}
     {d?.rebuild?.status==="failed"&&<p className="mt-3 text-sm text-rec" role="alert">{d.rebuild.error}</p>}
-    <div ref={scroll} className="mt-4 max-h-[460px] overflow-y-auto rounded-xl border border-edge bg-ink/65 p-4">
-     {!visibleLines?.length&&!d?.partial?.length?<p className=" py-5 text-center text-sm text-gray-400">{d&&!d.asrConfigured?"未配置 ASR。音频仍会保存，可稍后补转。":"会中原文按音频窗口逐段显示。"}</p>:visibleLines?.map(l=><div key={l.key} className="flex gap-3 border-b border-edge/50 py-2.5 last:border-0"><time className="shrink-0 font-mono text-xs leading-6 text-accent-2">{timecode(l.at)}</time><div className="min-w-0"><p className="whitespace-pre-wrap break-words text-sm leading-6">{l.text}</p></div></div>)}
+    <div className="ears-transcript mt-4">
+     {!visibleLines?.length&&!d?.partial?.length?<p className=" py-5 text-center text-sm text-gray-400">{d&&!d.asrConfigured?"未配置 ASR。音频仍会保存，可稍后补转。":d?.stopped?"暂未收到可显示的原文。录音和转写状态彼此独立。":"听到声音后，原文会陆续出现在这里。"}</p>:visibleLines?.map(l=><div key={l.key} className="flex gap-3 border-b border-edge/50 py-2.5 last:border-0"><time className="ears-time shrink-0 font-mono text-xs leading-6">{timecode(l.at)}</time><div className="min-w-0"><p className="whitespace-pre-wrap break-words text-sm leading-6">{l.text}</p></div></div>)}
      {d?.partial?.map(l=><div key={l.key} className="flex gap-3 py-2.5 text-gray-400"><time className="shrink-0 font-mono text-xs leading-6">{timecode(l.at)}</time><p className="text-sm leading-6">{l.text} <span className="text-xs">识别中</span></p></div>)}
      {d&&d.lines.length>180&&!showAll&&<button className="text-sm text-accent-2" onClick={()=>setShowAll(true)}>展开完整原文</button>}
     </div>
+    {showAudio&&d.stopped&&<section className="ears-audio-open" aria-label="回听与下载录音">
+    <div className="flex items-center justify-between gap-2"><strong className="text-sm">回听与下载</strong><button className="meeting-link" onClick={()=>setShowAudio(false)}>收起</button></div>
     {d?.archive&&<div className="mt-4 rounded-xl border border-edge bg-panel/40 p-3 text-sm" aria-label="录音原始档案">
       <div className="font-medium">{d.archive.status==="ready"?"原始录音已封存":d.archive.status==="failed"?"录音未能封存":d.archive.status==="sealing"?"正在封存原始录音":"等待封存原始录音"}</div>
       {d.archive.status==="ready"?<div className="mt-2 flex flex-wrap gap-3">
@@ -341,22 +564,23 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
       const src=M+"/"+d.id+"/wav/"+t.id;
       return <div key={t.id} className="flex flex-wrap items-center gap-3"><audio preload="none" controls className="max-w-full" src={src} aria-label={"录音段 "+(i+1)}/><a className="text-sm font-medium text-accent-2" href={src+"?download=1"}>下载 WAV {d.tracks.length>1?"· "+(i+1):""}</a></div>;
     })}</div>}
-   </Card>
-   <Card className="!rounded-2xl !p-6"><div className="flex items-center justify-between gap-3"><h2 className="text-xl font-semibold">会后总结</h2><span className="rounded-full bg-panel-2 px-3 py-1 text-xs text-gray-300">{summaryStage}</span></div>
+    </section>}
+       {!d.stopped&&showTemplate&&<div className="mt-2"><label htmlFor="live-meeting-template" className="sr-only">本场总结模板</label><textarea value={template} onChange={e=>{setTemplateDirty(true);setTemplate(e.target.value);}} id="live-meeting-template" rows={4} className="w-full rounded-lg border border-edge bg-ink p-3 text-sm"/><Button variant="ghost" disabled={!template.trim()} onClick={()=>void saveTemplate()}>保存本场模板</Button></div>}
+      </>}
+      {d&&tab==="summary"&&<div id="meeting-summary-area">
     {d?.error&&<p className="mt-3 text-sm text-rec">{d.error}</p>}
     {waitingTranscript&&<p className="mt-3 text-sm text-gray-400" role="status">原文已处理 {transcriptFinalized} / {audioUploaded} 个已保存的音频分片。补齐后自动生成总结。</p>}
-    {d?.summary&&<><MeetingSummary value={d.summary}/>{d.summaryState!=="ready"&&<p className="mt-1 text-xs text-gray-500">上面是之前生成的版本。</p>}</>}
-    {d?<><label htmlFor="meeting-template" className="mt-5 block text-sm text-gray-300">本场总结模板 · 可直接写字</label>
+    {!d.summary&&<p className="ears-empty-copy">{d.summaryState==="failed"?"可以修改模板后重试，原文和录音不受影响。":"原文准备好后会自动生成总结。你可以先切换到原文查看。"}</p>}
+    {showTemplate&&<><label htmlFor="meeting-template" className="mt-5 block text-sm text-gray-300">本场总结模板 · 可直接写字</label>
      <textarea id="meeting-template" rows={4} className="mt-2 w-full rounded-lg border border-edge bg-ink/65 p-3 text-sm leading-6" value={template} onChange={e=>{setTemplateDirty(true);setTemplate(e.target.value);}}/>
-     <div className="mt-3 flex flex-wrap gap-2"><Button onClick={()=>void saveTemplate()} disabled={!template.trim()||d.summaryState==="running"||(d.summaryState==="pending_remote"&&!templateDirty)}>{d.stopped&&!finalNotReady?"按此模板重新生成":"保存本场模板"}</Button>{d.summary&&<Button variant="ghost" onClick={()=>download(d.title+"-总结.md",d.summary!)}>导出总结</Button>}</div>
-    </>:<p className="mt-3 text-sm text-gray-400">停录后，转写完成就自动生成总结。改模板不会重转音频。</p>}
-   </Card>
-  </div>
-  <aside><Card className="!rounded-2xl"><h2 className="mb-4 text-sm font-semibold text-gray-300">我的会议</h2>
-    <div className="space-y-2">{list.map(m=><button key={m.id} aria-current={selected===m.id?"page":undefined} disabled={!!live.current&&selected!==m.id} onClick={()=>focus(m.id)} className={"block w-full rounded-lg px-3 py-2.5 text-left text-sm transition "+(selected===m.id?"bg-panel-2 ring-1 ring-edge":"hover:bg-panel-2")}>
-      <span className="block truncate font-medium">{m.title}</span><span className="mt-1 block text-xs text-gray-400">{new Date(m.started).toLocaleString("zh-CN",{hour12:false})} · {m.stopped?"已停录":"未结束"}</span></button>)}
-     {!list.length&&<p className="text-sm text-gray-500">还没有会议。开始录音后会出现在这里。</p>}</div>
-  </Card></aside>
+     <div className="mt-3 flex flex-wrap gap-2"><Button onClick={()=>void saveTemplate()} disabled={!template.trim()||d.summaryState==="running"||(d.summaryState==="pending_remote"&&!templateDirty)}>{d.stopped&&!finalNotReady?"按此模板重新生成":"保存本场模板"}</Button></div>
+    </>}
+    {d.summary&&<>{d.summaryState!=="ready"&&<p className="ears-pane-notice text-gray-500">正在重新生成，以下为上一个版本。</p>}<MeetingSummary value={d.summary} paper={paper}/></>}
+
+      </div>}
+     </div>
+    </div>
+   </section>
   </main>
   {preflight&&<MicPreflight deviceId={mic} onClose={()=>setPreflight(false)}/>}
   {settings&&<div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/65 p-4 sm:p-12"><Card className="w-full max-w-2xl !rounded-2xl !p-6" ><form onSubmit={saveSettings} className="space-y-4" aria-label="模型和默认模板">

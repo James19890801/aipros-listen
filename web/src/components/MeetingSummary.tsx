@@ -1,7 +1,6 @@
-import {useEffect,useRef,useState} from "react";
+import {type Ref} from "react";
 import Markdown, {defaultUrlTransform} from "react-markdown";
 import remarkGfm from "remark-gfm";
-import {Button} from "../components/ui";
 
 export function unwrapMarkdown(value:string) {
  // Some models wrap the entire result as one Markdown code block.
@@ -16,7 +15,7 @@ function asRichHtml(element:HTMLElement){
  for(const quote of clone.querySelectorAll("blockquote"))quote.setAttribute("style","border-left:3px solid #aaa;padding-left:12px");
  return clone.innerHTML;
 }
-async function writeText(text:string){
+export async function copyMeetingText(text:string){
  if(navigator.clipboard?.writeText){try{await navigator.clipboard.writeText(text);return;}catch{/* keyboard fallback */}}
  const focus=document.activeElement as HTMLElement|null;
  const tmp=document.createElement("textarea");
@@ -26,39 +25,23 @@ async function writeText(text:string){
  finally{tmp.remove();focus?.focus();}
 }
 
-export function MeetingSummary({value}:{value:string}){
- const paper=useRef<HTMLDivElement>(null);
- const [status,setStatus]=useState("");
- const [error,setError]=useState(false);
- useEffect(()=>{setStatus("");setError(false);},[value]);
- async function copy(raw:boolean){
-   const el=paper.current;
-   if(!el)return;
-   setStatus("");setError(false);
-   try{
-     if(raw){
-       await writeText(value);setStatus("已复制 Markdown");return;
-     }
-     const plain=el.innerText;
-     if(navigator.clipboard?.write&&typeof ClipboardItem!=="undefined"){
-       try{
-         await navigator.clipboard.write([new ClipboardItem({
-           "text/html":new Blob([asRichHtml(el)],{type:"text/html"}),
-           "text/plain":new Blob([plain],{type:"text/plain"}),
-         })]);
-         setStatus("已复制全文，支持粘贴格式");return;
-       }catch{/* fall back to the entire plain text */}
-     }
-     await writeText(plain);setStatus("已复制全文（纯文本）");
-   }catch{setError(true);setStatus("浏览器未允许复制。仍可选中正文手动复制。");}
+export async function copyMeetingSummary(element:HTMLElement,value:string,raw:boolean){
+ if(raw){await copyMeetingText(value);return "已复制 Markdown";}
+ const plain=element.innerText;
+ if(navigator.clipboard?.write&&typeof ClipboardItem!=="undefined"){
+   try {
+     await navigator.clipboard.write([new ClipboardItem({
+       "text/html":new Blob([asRichHtml(element)],{type:"text/html"}),
+       "text/plain":new Blob([plain],{type:"text/plain"}),
+     })]);
+     return "已复制全文";
+   }catch{/* Fall back to plain text when the host rejects rich clipboard writes. */}
  }
- return <div className="mt-4">
-    <div className="mb-3 flex flex-wrap items-center gap-2">
-      <Button type="button" onClick={()=>void copy(false)}>复制全文</Button>
-      <Button type="button" variant="ghost" onClick={()=>void copy(true)}>复制 Markdown</Button>
-      <span role={error?"alert":"status"} className={error?"text-xs text-rec":"text-xs text-gray-400"}>{status}</span>
-    </div>
-    <div className="meeting-summary-doc rounded-xl border border-edge bg-ink/65 p-4 sm:p-6" ref={paper} aria-label="会后总结正文">
+ await copyMeetingText(plain);return "已复制全文（纯文本）";
+}
+
+export function MeetingSummary({value,paper}:{value:string;paper?:Ref<HTMLDivElement>}){
+ return <div className="meeting-summary-doc ears-paper" ref={paper} aria-label="会后总结正文">
      <Markdown skipHtml remarkPlugins={[remarkGfm]}
        disallowedElements={["img"]} urlTransform={defaultUrlTransform}
        components={{
@@ -67,6 +50,5 @@ export function MeetingSummary({value}:{value:string}){
        }}>
        {unwrapMarkdown(value)}
      </Markdown>
-    </div>
  </div>;
 }

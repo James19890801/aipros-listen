@@ -15,6 +15,9 @@ import { RecoveryBanner } from "./components/RecoveryBanner";
 import "./index.css";
 
 function App() {
+  useEffect(()=>{
+    if(window.location.port==="4122" && window.parent!==window) window.parent.postMessage("james-ears-ready","*");
+  },[]);
   const [user, setUser] = useState<User | null>(null);
   const [loaded, setLoaded] = useState(false);
   const location = useLocation();

@@ -1,4 +1,4 @@
-# 本地会议录音台 / Local Meeting Recorder
+# AIPROS 聆听
 
 基于 [Tributary](https://github.com/Realmullens/tributary) 的单用户录音台。支持桌面浏览器麦克风录音、会中转写、录音档案、从录音重转、按自定义模板生成会后纪要。
 

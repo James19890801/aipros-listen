@@ -29,11 +29,11 @@ export function AuthPage({ onAuthed }: { onAuthed: (user: User) => void }) {
   };
 
   return (
-    <div lang="zh-CN" className="flex min-h-screen items-center justify-center bg-ink p-6">
+    <div lang="zh-CN" className="meeting-shell ears-shell flex min-h-screen items-center justify-center bg-ink p-6">
       <Card className="w-full max-w-md !rounded-2xl !border-0 !bg-panel !p-8 ring-1 ring-edge">
         <div className="mb-8">
-          <p className="mb-3 text-sm font-semibold tracking-widest text-accent">TRIBUTARY</p>
-          <h1 className="text-3xl font-bold tracking-tight text-white">进入录音台</h1>
+          <p className="mb-3 text-sm font-semibold tracking-widest text-accent">AIPROS 聆听</p>
+          <h1 className="text-3xl font-semibold tracking-tight text-gray-100">进入录音台</h1>
           <p className="mt-2 text-sm leading-6 text-gray-400">首次填写即可使用。下一次用同一个号码继续，不发短信。</p>
         </div>
         <form className="flex flex-col gap-5" onSubmit={submit} aria-busy={busy}>
@@ -57,4 +57,3 @@ export function AuthPage({ onAuthed }: { onAuthed: (user: User) => void }) {
     </div>
   );
 }
-
