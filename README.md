@@ -18,7 +18,8 @@ pnpm start
 
 ## 转写与总结
 
-- 默认用自己配置的**云 ASR**。打开「模型与模板」，填写自己的 API 地址、模型和密钥。支持 WAV multipart 接口与百炼短音频转写。云模式会将已保存的音频窗口发给配置的服务；没有配置也可录音、封存和下载 WAV。
+- 默认用自己配置的**云 ASR**。打开「模型与模板」，填写自己的 API 地址、模型和密钥。支持 WAV multipart、百炼短音频与百炼 3.1 实时流式转写。云模式会把已保存的音频发给所配置的服务；没有配置也可录音、封存和下载 WAV。
+- **使用百炼 3.1 实时流式 ASR**：使用 Node.js 24，在「模型与模板」选择「阿里云百炼 3.1 实时流式 ASR」，填写模型 `qwen-audio-3.1-asr-flash-streaming`、自己的百炼 API 密钥及 [官方接口](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-streaming-websocket-api)。北京地域公共端点示例为 `https://dashscope.aliyuncs.com/api-ws/v1/inference`（服务端连接时转换成 WSS）；普通话为主可填语言提示 `zh`。会中显示流式转写，任务确认完成后把定稿写入本机。仓库不预置模型密钥或个人配置。
 - 本地 ASR 是可选项。仓库不附带模型和 Python 依赖；熟悉部署的使用者可以按 `scripts/local-sherpa-asr.py --help` 自己准备 Sherpa-ONNX 模型和运行环境，在回环端口 8769 启动。Qwen MLX 复听也是可选项，不需要启用才能使用云转写。
 - 总结只发送转写文本和模板给你配置的服务，支持 Chat Completions、百炼应用及百炼托管智能体。托管智能体返回较慢时后台跟踪已有回执，重启后继续取结果。更换总结模板不需要重新上传音频。
 - 仓库没有密钥、账户配置、模型权重、真实录音、会议数据库。不要把它们带入提交或工单。

@@ -13,7 +13,8 @@ import { archiveFile,archiveManifest,archiveStatus,initLocalArchive,readSealedCh
 const defaultTemplate = "先列已确认的决定，再列待办、负责人和截止时间。没有明确说到的标为「待确认」，不编造；能定位的关键结论注明原文时间。";
 const mono = "audio/pcm;rate=16000;channels=1;format=s16le";
 const now = () => Date.now();
-type Settings = { asrMode?: "local" | "cloud"; asrKind?: "multipart" | "bailian-audio"; summaryKind?: "chat" | "bailian-app" | "bailian-managed"; asrUrl?: string; asrModel?: string; asrKey?: string; language?: string; summaryUrl?: string; summaryModel?: string; summaryKey?: string; template?: string };
+import {BAILIAN_STREAM_MODEL,bailianStreamURL,BailianSpeechStream} from "../lib/bailian-stream.js";
+type Settings = { asrMode?: "local" | "cloud"; asrKind?: "multipart" | "bailian-audio" | "bailian-stream"; summaryKind?: "chat" | "bailian-app" | "bailian-managed"; asrUrl?: string; asrModel?: string; asrKey?: string; language?: string; summaryUrl?: string; summaryModel?: string; summaryKey?: string; template?: string };
 type Local = { id: string; user_id: string; session_id: string; participant_id: string; title: string; started: number; stopped: number | null; interrupted: number; template: string; generation: number; summary: string | null; stage: string; summary_error: string | null };
 type Chunk = { idx: number; size_bytes: number };
 type Segment = { track_id: string; first: number; last: number; at: number; text: string; model: string; first_text?: string | null; alternative?: string | null; review?: string | null };
@@ -106,7 +107,10 @@ function state(m: Local, after?: number, revision="") {
    template:m.template,summary:m.summary,summaryState:m.stage,error:m.summary_error,
    asrConfigured:cfg.asrMode==="local"||!!cfg.asrUrl,summaryConfigured:hasSummary(cfg),
    asrMode:cfg.asrMode??"cloud",
-   partial:cfg.asrMode==="local"?ts.flatMap(t=>{const a=localStreams.get(t.id);return a?.text?[{key:t.id+":partial",at:a.at,text:a.text}]:[];}):[],
+   partial:ts.flatMap(t=>{
+     if(cfg.asrMode==="local"){const a=localStreams.get(t.id);return a?.text?[{key:t.id+":partial",at:a.at,text:a.text}]:[];}
+     const a=cloudStreams.get(t.id);return a?a.previews().map(s=>({key:a.id+":"+s.key,at:a.at+s.at,text:s.text})):[];
+   }),
    lines:ls.filter(l=>l.text).map(l=>({key:l.track_id+':'+l.first,at:l.at,text:l.text,review:l.review,alternative:l.alternative})),
    lineCursor:cursor,lineDelta:delta,lineRevision:prior,
    rebuild:rebuild?{status:rebuild.status,processed:progress,total:ts.reduce((n,t)=>n+(t.final_chunk_count??0),0),error:rebuild.error}:undefined,
@@ -143,6 +147,44 @@ const localAsrPort=process.env.TRIBUTARY_LOCAL_ASR_PORT;
 const localAsrBase="http://127.0.0.1:"+(localAsrPort&&/^\d{4,5}$/.test(localAsrPort)?localAsrPort:"8769");
 type Cursor={sid:string; first:number; next:number; bytes:number; at:number; text:string; attempts:number};
 const localStreams=new Map<string,Cursor>();
+const cloudStreams=new Map<string,BailianSpeechStream>();
+function cancelCloud(trackId:string){
+ const s=cloudStreams.get(trackId);if(s){s.close();cloudStreams.delete(trackId);}
+}
+function oneCloudStream(t:TrackRow,b:number,cfg:Settings){
+ let s=cloudStreams.get(t.id);
+ if(s&&s.start!==b){cancelCloud(t.id);s=undefined;}
+ const pending=db.prepare("SELECT idx,size_bytes FROM chunks WHERE track_id=? AND idx>=? ORDER BY idx LIMIT 12");
+ if(!s){
+   const first=pending.get(t.id,b) as Chunk|undefined;
+   if(first?.idx!==b||(t.final_chunk_count!==null&&b>=t.final_chunk_count))return;
+   if(!cfg.asrKey||cfg.asrModel!==BAILIAN_STREAM_MODEL)throw Error("阿里云流式 ASR 缺少配置");
+   s=new BailianSpeechStream(cfg.asrUrl!,cfg.asrKey,b,audioAt(t,b),cfg.language??"",kickLocalAsr);
+   cloudStreams.set(t.id,s);
+ }
+ if(s.phase==="failed"||s.expired)throw Error("阿里云流式连接失败");
+ if(s.phase==="finished"){
+   const rows=s.rows();
+   db.transaction(()=>{
+     for(const r of rows)db.prepare("INSERT INTO local_meeting_segments(track_id,first,last,at,text,model) VALUES(?,?,?,?,?,?)")
+       .run(t.id,r.first,r.last,r.at,r.text,BAILIAN_STREAM_MODEL);
+     db.prepare("DELETE FROM local_meeting_retry WHERE track_id=?").run(t.id);
+   })();
+   cancelCloud(t.id);kickLocalAsr();return;
+ }
+ if(s.phase!=="ready"||s.closeSent)return;
+ if(s.buffered>256000)throw Error("阿里云流式连接积压");
+ const rotate=()=>s.bytes>=1920000||(s.bytes>=960000&&s.atSentenceBoundary);
+ let budget=96000;
+ for(const c of pending.all(t.id,s.next) as Chunk[]){
+   if(c.idx!==s.next||(t.final_chunk_count!==null&&c.idx>=t.final_chunk_count)||rotate()||budget<=0)break;
+   const raw=readRecordedChunk(t,c.idx);
+   if(raw.byteLength!==c.size_bytes)throw Error("保存的音频分片长度异常");
+   s.push(c.idx,raw);budget-=raw.byteLength;
+ }
+ if(s.bytes>0&&(rotate()||(t.final_chunk_count!==null&&s.next===t.final_chunk_count)||now()-s.lastAudio>5500))s.finish();
+ else if(!s.bytes&&now()-s.born>12000)throw Error("阿里云流式连接未读到音频");
+}
 function audioAt(t:TrackRow,b:number){
  const prev=db.prepare("SELECT COALESCE(SUM(size_bytes),0) AS bytes FROM chunks WHERE track_id=? AND idx<?").get(t.id,b) as {bytes:number};
  return Math.max(0,t.start_offset_ms)+Math.round(prev.bytes/32);
@@ -288,7 +330,9 @@ async function oneAsr() {
  try{
    const candidates=db.prepare("SELECT t.*,m.user_id AS uid FROM tracks t JOIN local_meetings m ON m.id=t.recording_id WHERE t.mime_type=? AND NOT EXISTS (SELECT 1 FROM local_asr_rebuilds j WHERE j.meeting_id=m.id AND j.status='running') ORDER BY (m.stopped IS NOT NULL), t.created_at DESC").all(mono) as (TrackRow&{uid:string})[];
    for(const t of candidates){
-     const cfg=getSettings(t.uid);const isLocal=cfg.asrMode==="local";if(!isLocal&&!cfg.asrUrl)continue;
+     const cfg=getSettings(t.uid);const isLocal=cfg.asrMode==="local";
+     if(isLocal||cfg.asrKind!=="bailian-stream")cancelCloud(t.id);
+     if(!isLocal&&!cfg.asrUrl)continue;
      const fail=db.prepare("SELECT * FROM local_meeting_retry WHERE track_id=?").get(t.id) as {tries:number;retry_at:number}|undefined;
      if(fail&&((!isLocal&&fail.tries>=5)||fail.retry_at>now()))continue;
      const b=(db.prepare("SELECT coalesce(max(last),-1)+1 AS b FROM local_meeting_segments WHERE track_id=?").get(t.id) as {b:number}).b;
@@ -302,6 +346,15 @@ async function oneAsr() {
        continue;
      }
      localStreams.delete(t.id);
+     if(cfg.asrKind==="bailian-stream"){
+       try{oneCloudStream(t,b,cfg);}
+       catch{
+         cancelCloud(t.id);
+         const tries=(fail?.tries||0)+1;
+         db.prepare("INSERT OR REPLACE INTO local_meeting_retry VALUES(?,?,?,?)").run(t.id,tries,now()+Math.min(120000,2**tries*1000),"阿里云实时转写连接失败，录音已保留。");
+       }
+       continue;
+     }
      // Bound by audio duration, not part count: old 3-second chunks still recover.
      const candidates = db.prepare("SELECT idx,size_bytes FROM chunks WHERE track_id=? AND idx>=? ORDER BY idx LIMIT 16").all(t.id,b) as Chunk[];
      const window:Chunk[]=[];
@@ -493,14 +546,14 @@ async function oneSummary() {
   }
  }finally{summaryBusy=false;}
 }
-const settingsSchema=z.object({asrMode:z.enum(["local","cloud"]).optional(),asrKind:z.enum(["multipart","bailian-audio"]).optional(),summaryKind:z.enum(["chat","bailian-app","bailian-managed"]).optional(),asrUrl:z.string().max(1600).optional(),asrModel:z.string().max(200).optional(),asrKey:z.string().max(4000).optional(),language:z.string().max(30).optional(),summaryUrl:z.string().max(1600).optional(),summaryModel:z.string().max(200).optional(),summaryKey:z.string().max(4000).optional(),template:z.string().trim().min(1).max(8000).optional()});
+const settingsSchema=z.object({asrMode:z.enum(["local","cloud"]).optional(),asrKind:z.enum(["multipart","bailian-audio","bailian-stream"]).optional(),summaryKind:z.enum(["chat","bailian-app","bailian-managed"]).optional(),asrUrl:z.string().max(1600).optional(),asrModel:z.string().max(200).optional(),asrKey:z.string().max(4000).optional(),language:z.string().max(30).optional(),summaryUrl:z.string().max(1600).optional(),summaryModel:z.string().max(200).optional(),summaryKey:z.string().max(4000).optional(),template:z.string().trim().min(1).max(8000).optional()});
 export function registerLocalMeetingRoutes(app: FastifyInstance) {
  const asrTimer=setInterval(()=>{void oneAsr().catch(e=>app.log.error(String(e)));},850);
  const summaryTimer=setInterval(()=>{void oneSummary().catch(e=>app.log.error(String(e)));},1200);
  const archiveTimer=setInterval(()=>{void sealNextRecording().then(queueArchivedFinalPass).catch(()=>undefined);},1700);
  archiveTimer.unref();
  asrTimer.unref();summaryTimer.unref();
- app.addHook("onClose",async()=>{clearInterval(asrTimer);clearInterval(summaryTimer);clearInterval(archiveTimer);});
+ app.addHook("onClose",async()=>{clearInterval(asrTimer);clearInterval(summaryTimer);clearInterval(archiveTimer);for(const id of cloudStreams.keys())cancelCloud(id);});
  app.get("/api/local/settings",async(req,reply)=>{
    const u=requireUser(req,reply);if(!u)return;
    const s=getSettings(u.id);const {asrKey,summaryKey,...rest}=s;
@@ -527,6 +580,10 @@ export function registerLocalMeetingRoutes(app: FastifyInstance) {
    const saved={...machineSettings,...overrides};
    if(saved.asrUrl&&saved.asrKind==="bailian-audio"&&!saved.asrModel)
      return reply.code(400).send({error:"百炼短音频 ASR 需要填写实际模型名"});
+   if(saved.asrKind==="bailian-stream"){
+     try{bailianStreamURL(saved.asrUrl??"");if(saved.asrModel!==BAILIAN_STREAM_MODEL)throw Error();}
+     catch{return reply.code(400).send({error:"流式 ASR 需要使用阿里云官方接口和 3.1 Streaming 模型"});}
+   }
    if(saved.summaryUrl&&saved.summaryKind==="bailian-app"){
      const url=new URL(saved.summaryUrl);
      if(url.protocol!=="https:"||!/(^|\.)aliyuncs\.com$/i.test(url.hostname)||!/\/api\/v1\/apps\/[^/]+\/completion$/.test(url.pathname))
@@ -535,9 +592,9 @@ export function registerLocalMeetingRoutes(app: FastifyInstance) {
    if(saved.summaryUrl&&saved.summaryKind==="bailian-managed"&&(!isManagedUrl(saved.summaryUrl)||!/^agent_[a-z0-9]+$/i.test(saved.summaryModel??"")))
      return reply.code(400).send({error:"百炼托管智能体需要官方 AgentStudio 地址和 agent_ 开头的智能体 ID"});
    db.prepare("INSERT OR REPLACE INTO local_meeting_config VALUES(?,?)").run(u.id,JSON.stringify(overrides));
-   if(r.data.asrMode&&r.data.asrMode!==previous.asrMode){
+   if((["asrMode","asrKind","asrUrl","asrModel","asrKey","language"] as const).some(k=>r.data[k]!==undefined&&saved[k]!==previous[k])){
      const affected=db.prepare("SELECT t.id FROM tracks t JOIN local_meetings m ON m.id=t.recording_id WHERE m.user_id=?").all(u.id) as {id:string}[];
-     for(const t of affected)localStreams.delete(t.id);
+     for(const t of affected){localStreams.delete(t.id);cancelCloud(t.id);}
      db.prepare("DELETE FROM local_meeting_retry WHERE track_id IN (SELECT t.id FROM tracks t JOIN local_meetings m ON m.id=t.recording_id WHERE m.user_id=?)").run(u.id);
      kickLocalAsr();
    }
