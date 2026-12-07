@@ -2,27 +2,73 @@
 
 基于 [Tributary](https://github.com/Realmullens/tributary) 的单用户录音台。支持桌面浏览器麦克风录音、会中转写、录音档案、从录音重转、按自定义模板生成会后纪要。
 
-## 本机启动
+## 从零部署（浏览器版）
 
-推荐 Node.js 22 或 24、pnpm 10、桌面 Chrome 或 Edge。
+录音台本身开源免费。**只录音、保存和导出 WAV，不用开通云服务。** 想复现「会中实时出字 + 会后自动生成纪要」，需要部署者自己的阿里云百炼账号，分别接入 **语音识别 ASR** 和 **纪要智能体**。两项是不同能力，可以在同一个百炼工作空间配置和管理。别购买第三方转写会员，也不需要给本项目付费。
+
+### 1. 下载并启动
+
+预先安装 [Git](https://git-scm.com/downloads)、[Node.js 24](https://nodejs.org/) 和 [pnpm 10](https://pnpm.io/installation)，使用桌面 Chrome 或 Edge。以下命令使用 macOS／Linux 终端。先运行 `pnpm --version`，确认是 10.x，再执行：
 
 ```sh
+git clone https://github.com/James19890801/aipros-listen.git
+cd aipros-listen
 pnpm install --frozen-lockfile
 pnpm build
 pnpm start
 ```
 
-打开 `http://127.0.0.1:4100`，填写姓名和电话进入录音台。不发短信，也不做密码或验证码验证。服务绑定回环地址，**不要通过公网反代暴露**。原版工作室入口在 `/studios`。
+保持终端运行，打开 [http://127.0.0.1:4100](http://127.0.0.1:4100)，填写姓名和电话进入。不发短信，也没有密码或验证码验证。首次点击「开始录音」时，允许浏览器使用麦克风。到这里即使没配任何模型，也可以录音和导出 WAV。
 
-仅采集麦克风，不请求屏幕权限或直接采集标签页声音。需要录网页里的声音时，用扬声器外放，效果取决于现场和麦克风。
+这是个人电脑上运行的单用户应用；服务只绑定回环地址，**不要公网反代或开放端口给别人登录**。默认会议数据存放在 `data/`，升级和迁移前备份此目录。原版工作室入口为 `/studios`。
 
-## 转写与总结
+录音只采集麦克风，不请求屏幕权限，也不直接采集其他网页声音。对方声音如果通过耳机播放，通常不会被麦克风录进来；用扬声器外放时，效果取决于现场和麦克风。
 
-- 默认用自己配置的**云 ASR**。打开「模型与模板」，填写自己的 API 地址、模型和密钥。支持 WAV multipart、百炼短音频与百炼 3.1 实时流式转写。云模式会把已保存的音频发给所配置的服务；没有配置也可录音、封存和下载 WAV。
-- **使用百炼 3.1 实时流式 ASR**：使用 Node.js 24，在「模型与模板」选择「阿里云百炼 3.1 实时流式 ASR」，填写模型 `qwen-audio-3.1-asr-flash-streaming`、自己的百炼 API 密钥及 [官方接口](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-streaming-websocket-api)。北京地域公共端点示例为 `https://dashscope.aliyuncs.com/api-ws/v1/inference`（服务端连接时转换成 WSS）；普通话为主可填语言提示 `zh`。会中显示流式转写，任务确认完成后把定稿写入本机。仓库不预置模型密钥或个人配置。
-- 本地 ASR 是可选项。仓库不附带模型和 Python 依赖；熟悉部署的使用者可以按 `scripts/local-sherpa-asr.py --help` 自己准备 Sherpa-ONNX 模型和运行环境，在回环端口 8769 启动。Qwen MLX 复听也是可选项，不需要启用才能使用云转写。
-- 总结只发送转写文本和模板给你配置的服务，支持 Chat Completions、百炼应用及百炼托管智能体。托管智能体返回较慢时后台跟踪已有回执，重启后继续取结果。更换总结模板不需要重新上传音频。
-- 仓库没有密钥、账户配置、模型权重、真实录音、会议数据库。不要把它们带入提交或工单。
+### 2. 在阿里云开通实时 ASR
+
+1. 用自己的实名阿里云账号访问 [百炼控制台](https://bailian.console.aliyun.com/)。已满足开通条件的账号通常无需另买套餐；具体看 [开通说明](https://help.aliyun.com/zh/model-studio/faq-about-alibaba-cloud-model-studio)。
+2. 选择**华北 2（北京）**，在「模型广场」找到 [Qwen-Audio-3.1-ASR-Flash-Streaming](https://help.aliyun.com/zh/model-studio/qwen-audio-3-1-asr-flash-streaming)，确认所在工作空间有该模型的调用权限。在 [API Key 管理](https://help.aliyun.com/zh/model-studio/get-api-key)创建百炼 API Key。**不是 RAM AccessKey，也不是阿里云另一款智能语音交互产品的 AppKey。**
+3. 回到录音台，打开右上角「设置 → 模型与默认模板」。把下表里的字段填好；录音台内的转写方式应显示「云端转写」。
+
+| 录音台字段 | 填什么 |
+|---|---|
+| 云端 ASR 接口类型 | 阿里云百炼 3.1 实时流式 ASR |
+| ASR 完整接口地址 | `https://dashscope.aliyuncs.com/api-ws/v1/inference`（北京公共端点）；如该 Key 要求走工作空间专属域名，按 [官方接入文档](https://help.aliyun.com/zh/model-studio/qwen-audio-asr-streaming-websocket-api)填写 `https://<工作空间ID>.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference` |
+| ASR 模型名 | `qwen-audio-3.1-asr-flash-streaming` |
+| ASR 密钥 | 为这个工作空间创建的百炼 API Key |
+| 语言提示 | 普通话为主填 `zh`；不确定可留空 |
+
+这里按应用设置填写 `https://`；服务端会转成 `wss://` 建立流式连接。模型按阿里云 [官方价格](https://help.aliyun.com/zh/model-studio/model-pricing)计费；能否用免费额度、额度用完是否停用，由你的账号和控制台设置决定。**先跑一小段再录长会，不必先买资源包。**
+
+### 3. 在百炼创建会后纪要智能体
+
+如果要和项目推荐方案一致，按 [Managed Agents 快速开始](https://help.aliyun.com/zh/model-studio/managed-agents-quick-start)进入百炼控制台的 **Managed Agents**，在北京工作空间创建一个智能体，例如「会议纪要」。选择工作空间中可用的文本模型；**不用添加知识库、MCP、联网搜索或其他工具**。保存后可在百炼控制台发一段虚构会议文本试跑，再记下工作空间 ID 和 `agent_` 开头的智能体 ID。
+
+可直接复制到智能体的系统提示词：
+
+> 你是会议整理助手。只依据输入的会议转写和本场模板写作，不调用外部工具，不补造事实。先给一段概要，再按主题还原讨论、关键理由、分歧和明确决定。去掉语气词与重复表达，不混淆提议和结论；未定的事项保持未定。默认不附录音时间戳或原文引句。
+
+回到录音台「设置 → 模型与默认模板」，同一表单继续填：
+
+| 录音台字段 | 填什么 |
+|---|---|
+| 总结方式 | 百炼托管智能体 |
+| 总结完整接口地址 | `https://<工作空间ID>.cn-beijing.maas.aliyuncs.com/api/v1/agentstudio`，替换尖括号内的占位文字，不加 `/sessions` |
+| 百炼智能体 ID | 刚创建的 `agent_…`（不是工作空间 ID，也不是普通百炼应用的 App ID） |
+| 总结密钥 | 智能体所在工作空间下有调用权限的百炼 API Key |
+| 新会议的默认总结模板 | 可保留默认，也可以写自己的 Markdown 结构和取舍要求 |
+
+点击保存。若两个功能在同一个工作空间，且某个 Key 同时获准调用两项能力，可以填同一个 Key；否则分别填对应的 Key。[Managed Agents 接口与认证](https://help.aliyun.com/zh/model-studio/managed-agents-api-overview/)
+
+如果已经有**已发布的兼容百炼应用**，也可以选择「阿里云百炼应用」，填写 [应用 API](https://help.aliyun.com/zh/model-studio/agent-and-workflow-application-api-reference) 给出的 `https://dashscope.aliyuncs.com/api/v1/apps/<APP_ID>/completion` 与对应 API Key（应用 ID 在地址里）。不想用托管智能体，也可以选择兼容 Chat Completions，填服务提供方的完整请求地址、模型名及密钥。
+
+### 4. 录一小段验收
+
+1. 点击「开始录音」，用不含隐私的文字说 15–30 秒，确认「原文」里边说边出字。
+2. 点击「结束录音」，确认原文定稿和录音可导出。已配置纪要服务时，「会后总结」会在后台生成，完成后即可导出。
+3. 没听到声音：先检查浏览器及系统麦克风权限、输入设备是否正确。听得到却没出字：检查是否处于云端转写，以及 ASR 的接口地址、模型、API Key、工作空间权限和额度。已有原文但没纪要：检查智能体 ID、工作空间地址、总结密钥和百炼额度；先在百炼控制台用同一智能体试一段虚构文本。
+
+**数据边界：** 录音档案、转写和纪要保存在你本机。启用云 ASR 后，音频会发给你配置的转写服务；启用云端纪要后，转写文本和模板会发给你配置的纪要服务。不要提交真实录音、会议数据库或 API Key。只想本地转写的用户，可参考 `scripts/local-sherpa-asr.py --help` 自备模型；仓库不附带模型权重。这个开源仓库发布的是独立 Web 版与本地服务，不需要安装千问办公或其 SDK。
 
 ## 音频与恢复
 
