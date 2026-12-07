@@ -1,72 +1,31 @@
-export type AudioInput = "mic" | "tab" | "both";
 export type MeetingCapture = {
   stream: MediaStream;
-  watched: MediaStreamTrack[];
+  micLabel: string;
   alive: () => boolean;
   close: () => void;
-  source: AudioInput;
-  note: string;
 };
 
-export async function openMeetingCapture(input: AudioInput, deviceId: string): Promise<MeetingCapture> {
+export async function openMeetingCapture(deviceId: string): Promise<MeetingCapture> {
   const media = navigator.mediaDevices;
-  const streams: MediaStream[] = [];
-  let mixer: AudioContext | undefined;
-  const close = () => {
-    for (const stream of streams) for (const track of stream.getTracks()) track.stop();
-    if (mixer && mixer.state !== "closed") void mixer.close().catch(() => undefined);
-  };
+  if (!media?.getUserMedia) throw new Error("浏览器无法访问麦克风。");
+  let stream: MediaStream;
   try {
-    let tab: MediaStream | undefined;
-    let mic: MediaStream | undefined;
-    const warnings:string[]=[];
-    if (input !== "mic") {
-      try {
-        if (!media?.getDisplayMedia) throw new Error("此浏览器不支持标签页音频。");
-        // Open directly in the click. The video track keeps the picker grant alive; it is never recorded.
-        const options = {video:{displaySurface:"browser"}, audio:true, selfBrowserSurface:"exclude", monitorTypeSurfaces:"exclude", surfaceSwitching:"exclude"};
-        const picked=await media.getDisplayMedia(options);
-        streams.push(picked);
-        const surface = picked.getVideoTracks()[0]?.getSettings().displaySurface;
-        if (surface && surface !== "browser") throw new Error("请选择「Chrome 标签页」，不要选窗口或整个屏幕。");
-        if (!picked.getAudioTracks().length) throw new Error("标签页没有共享音轨，请勾选「共享标签页音频」。");
-        tab=picked;
-      } catch (e) {
-        for (const s of streams.splice(0)) for (const t of s.getTracks()) t.stop();
-        const msg=e instanceof Error && e.name==="Error"?e.message:"Chrome 未共享标签页音频。";
-        if(input==="tab")throw new Error(msg);
-        warnings.push(msg);
-      }
-    }
-    if (input !== "tab") {
-      try {
-        if (!media?.getUserMedia) throw new Error("无法访问麦克风。");
-        mic = await media.getUserMedia({video:false,audio:{channelCount:{ideal:1},...(deviceId?{deviceId:{exact:deviceId}}:{})}});
-        streams.push(mic);
-        if (!mic.getAudioTracks().length) {mic=undefined;throw new Error("选择的音频设备没有音轨。");}
-      } catch (e) {
-        if(!tab)throw e;
-        warnings.push("麦克风不可用。");
-      }
-    }
-    if(!tab&&!mic)throw new Error("没有可用的声音来源。");
-    let stream: MediaStream;
-    if (tab && mic) {
-      mixer = new AudioContext();
-      const output = mixer.createMediaStreamDestination();
-      const mix = (source: MediaStream) => {
-        const gain = mixer!.createGain();
-        gain.gain.value = 0.5;
-        mixer!.createMediaStreamSource(new MediaStream(source.getAudioTracks())).connect(gain).connect(output);
-      };
-      mix(tab);mix(mic);
-      stream=output.stream;streams.push(stream);
-      await mixer.resume();
-    } else {
-      stream=new MediaStream((tab ?? mic)!.getAudioTracks());
-    }
-    const watched = [...(tab?.getTracks() ?? []), ...(mic?.getAudioTracks() ?? [])];
-    return {stream,watched,alive:() => watched.every(t=>t.readyState==="live"),close,source:tab&&mic?"both":tab?"tab":"mic",note:warnings.join(" ")};
-  } catch (e) { close(); throw e; }
+    stream=await media.getUserMedia({video:false,audio:{
+      channelCount:{ideal:1},
+      // Speaker playback is intentionally recorded acoustically by this mic.
+      // Call-oriented cancellation may remove the exact playback we need.
+      echoCancellation:false,noiseSuppression:false,autoGainControl:false,
+      ...(deviceId?{deviceId:{exact:deviceId}}:{}),
+    }});
+  } catch (error) {
+    if(error instanceof DOMException && error.name==="NotAllowedError")
+      throw new Error("Chrome 没有麦克风权限，请允许本机录音台访问麦克风。");
+    if(error instanceof DOMException && ["OverconstrainedError","NotFoundError"].includes(error.name))
+      throw new Error("找不到这个麦克风，请在音频设置切回系统默认输入。");
+    throw error;
+  }
+  const close=()=>stream.getTracks().forEach(track=>track.stop());
+  const track=stream.getAudioTracks()[0];
+  if(!track){close();throw new Error("没有取得麦克风音轨。");}
+  return {stream,micLabel:track.label,alive:()=>track.readyState==="live",close};
 }
-

@@ -1,4 +1,4 @@
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { chunkStore, type LocalTrackMeta } from "./chunk-store";
 
 export type UploadHealth = {
@@ -58,11 +58,18 @@ export class TrackUploader {
 
   /** Recorder stopped; totals are known. */
   markRecorderDone(finalChunkCount: number, durationMs: number | null): void {
-    this.recorderDone = true;
+    // Finalize only after the stop marker is durable.
     this.meta.finalChunkCount = finalChunkCount;
     this.meta.durationMs = durationMs;
-    void chunkStore.updateTrack(this.meta.localId, { finalChunkCount, durationMs });
-    void this.pump();
+    void chunkStore.updateTrack(this.meta.localId, { finalChunkCount, durationMs }).then((meta) => {
+      if(!meta) throw new Error("local track missing");
+      this.recorderDone = true;
+      if(!this.uploading) void this.pump();
+    }).catch(()=>{
+      this.failures++;
+      this.stopped=true;
+      this.reportHealth();
+    });
   }
 
   /**
@@ -70,6 +77,7 @@ export class TrackUploader {
    * dedupe against what the server already has, then upload the rest.
    */
   async resume(): Promise<void> {
+    if(this.stopped)return;
     this.recorderDone = true;
     if(!this.meta.serverTrackId){
       const r=await api<{track:{id:string}}>("/api/tracks",{token:this.meta.participantToken,
@@ -97,18 +105,18 @@ export class TrackUploader {
       this.meta.finalChunkCount = maxIdx + 1;
       await chunkStore.updateTrack(this.meta.localId, { finalChunkCount: this.meta.finalChunkCount });
     }
+    // Index agreement does not prove byte agreement. Replay local blobs through
+    // the server's idempotent PUT, which compares actual content before 2xx.
+    // Build the queue before assigning: a failed local read must not enqueue
+    // duplicate entries on the next recovery attempt.
+    let bytes=0;
     for (const idx of pending) {
-      if (received.has(idx)) {
-        await chunkStore.deleteChunk(this.meta.localId, idx);
-      } else {
-        const blob = await chunkStore.getChunk(this.meta.localId, idx);
-        if (blob) {
-          this.queue.push(idx);
-          this.totalBytes += blob.size;
-        }
-      }
+      const blob = await chunkStore.getChunk(this.meta.localId, idx);
+      if(!blob){this.failures++;this.stopped=true;this.reportHealth();return;}
+      bytes+=blob.size;
     }
-    this.queue.sort((a, b) => a - b);
+    this.queue=pending.slice().sort((a,b)=>a-b);
+    this.totalBytes=bytes;
     this.reportHealth();
     void this.pump();
   }
@@ -137,12 +145,9 @@ export class TrackUploader {
           }
           return;
         }
-        const blob = await chunkStore.getChunk(this.meta.localId, idx);
-        if (!blob) {
-          this.queue.shift();
-          continue;
-        }
         try {
+          const blob = await chunkStore.getChunk(this.meta.localId, idx);
+          if(!blob){this.failures++;this.stopped=true;this.reportHealth();return;}
           const res = await fetch(`/api/tracks/${this.meta.serverTrackId}/chunks/${idx}`, {
             method: "PUT",
             signal: AbortSignal.timeout(20000),
@@ -156,11 +161,11 @@ export class TrackUploader {
             this.failures++;this.stopped=true;this.reportHealth();return;
           }
           if (!res.ok) throw new Error(`chunk upload ${res.status}`);
+          await chunkStore.deleteChunk(this.meta.localId, idx);
           this.queue.shift();
           this.uploadedBytes += blob.size;
           this.backoffMs = 1000;
           this.failures = 0;
-          await chunkStore.deleteChunk(this.meta.localId, idx);
           this.reportHealth();
         } catch {
           this.failures++;
@@ -184,16 +189,22 @@ export class TrackUploader {
           durationMs: this.meta.durationMs ?? undefined,
         },
       });
-      this.meta.finalized = true;
       await chunkStore.deleteTrack(this.meta.localId);
+      this.meta.finalized = true;
       this.reportHealth();
       this.events.onComplete?.(this.meta.localId);
-    } catch {
+    } catch (error) {
       this.failures++;
+      if(error instanceof ApiError && [400,401,403,404,409,422].includes(error.status)){
+        // A definitive conflict is not a network failure: retain local state.
+        this.stopped=true;
+        this.reportHealth();
+        return;
+      }
       this.reportHealth();
-      await sleep(this.backoffMs);
-      this.backoffMs = Math.min(this.backoffMs * 2, MAX_BACKOFF_MS);
-      setTimeout(()=>{void this.pump();}, this.backoffMs);
+      const delay=this.backoffMs;
+      this.backoffMs=Math.min(this.backoffMs*2,MAX_BACKOFF_MS);
+      setTimeout(()=>{void this.pump();},delay);
     }
   }
 

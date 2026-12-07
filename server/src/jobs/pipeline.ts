@@ -137,9 +137,14 @@ function getTrack(trackId: string): TrackRow | undefined {
 }
 
 /** Called after finalize and after each chunk once finalized: promote to uploaded + process. */
+// Solo PCM is an authoritative archive, not a disposable upload package.
+function isArchivedPersonalTrack(track:TrackRow):boolean {
+  return !!db.prepare("SELECT 1 FROM local_meetings WHERE id=?").get(track.recording_id);
+}
+
 export function checkTrackUploaded(trackId: string): void {
   const track = getTrack(trackId);
-  if (!track || track.final_chunk_count === null) return;
+  if (!track || track.final_chunk_count === null || isArchivedPersonalTrack(track)) return;
   if (!["uploading", "recording"].includes(track.status)) return;
 
   const received = (
@@ -159,7 +164,7 @@ function notifyTrack(sessionId: string, trackId: string, status: string): void {
 /** Assemble chunks → probe → MP4 + WAV deliverables. */
 async function processTrack(trackId: string): Promise<void> {
   const track = getTrack(trackId);
-  if (!track) return;
+  if (!track || isArchivedPersonalTrack(track)) return;
   db.prepare("UPDATE tracks SET status = 'processing' WHERE id = ?").run(trackId);
   notifyTrack(track.session_id, trackId, "processing");
 
@@ -261,7 +266,7 @@ export function queueEnhanceTrack(trackId: string): boolean {
 /** Re-run processing for a failed/stuck track (host action from dashboard). */
 export function reprocessTrack(trackId: string): boolean {
   const track = getTrack(trackId);
-  if (!track || track.final_chunk_count === null) return false;
+  if (!track || track.final_chunk_count === null || isArchivedPersonalTrack(track)) return false;
   enqueue(() => processTrack(trackId));
   return true;
 }

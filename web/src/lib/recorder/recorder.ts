@@ -216,10 +216,14 @@ export class RecordingEngine {
     recordingId: string,
     startedAtServerMs: number,
     clockOffsetMs: number,
-    stream: MediaStream
+    stream: MediaStream | MediaStream[],
+    onLevel?: (rms:number,peak:number)=>void,
+    sourceMeters?:{gains:number[];onLevels:(levels:{rms:number;peak:number}[])=>void}
   ): Promise<void> {
-    if (stream.getAudioTracks().length === 0) return;
-    const recorder = new PcmRecorder(stream, !!this.opts.solo);
+    if ((Array.isArray(stream)?stream:[stream]).every(s=>s.getAudioTracks().length===0)) return;
+    const recorder = new PcmRecorder(stream, !!this.opts.solo, sourceMeters?.gains);
+    if(onLevel)recorder.onlevel=onLevel;
+    if(sourceMeters)recorder.oninputlevel=sourceMeters.onLevels;
     const mimeType = `audio/pcm;rate=${recorder.sampleRate};channels=${recorder.channels};format=s16le`;
 
     const localId = crypto.randomUUID();
@@ -282,7 +286,7 @@ export class RecordingEngine {
         this.opts.onError("本地录音写入失败，已保留此前写入的录音。");
         recorder.stop();
       }).finally(()=>{pending--;});
-      if(this.opts.solo&&entry.chunkIndex>=4800)recorder.stop();
+      if(this.opts.solo&&entry.chunkIndex>=14400)recorder.stop();
       if(pending>=20){
         this.opts.onError("本地写入积压，录音已停止；请检查磁盘空间。");
         recorder.stop();

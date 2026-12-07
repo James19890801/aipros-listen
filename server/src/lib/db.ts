@@ -115,6 +115,7 @@ for (const migration of [
   "ALTER TABLE transcripts ADD COLUMN words_json TEXT",
   "ALTER TABLE sessions ADD COLUMN watch_token TEXT",
   "ALTER TABLE tracks ADD COLUMN enhanced INTEGER NOT NULL DEFAULT 0",
+  "ALTER TABLE chunks ADD COLUMN sha256 TEXT",
 ]) {
   try {
     db.exec(migration);

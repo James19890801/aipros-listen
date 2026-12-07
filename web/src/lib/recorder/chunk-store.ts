@@ -107,17 +107,17 @@ export const chunkStore = {
   },
 
   async deleteTrack(localId: string): Promise<void> {
-    await tx("tracks", "readwrite", (s) => s.delete(localId));
-    const keys = (await tx("chunks", "readonly", (s) =>
-      s.index("byTrack").getAllKeys(localId)
-    )) as IDBValidKey[];
-    const db = await openDb();
-    await new Promise<void>((resolve, reject) => {
-      const t = db.transaction("chunks", "readwrite");
-      const store = t.objectStore("chunks");
-      for (const key of keys) store.delete(key);
-      t.oncomplete = () => resolve();
-      t.onerror = () => reject(t.error);
+    const db=await openDb();
+    await new Promise<void>((resolve,reject)=>{
+      let t:IDBTransaction;
+      try{t=db.transaction(["tracks","chunks"],"readwrite",{durability:"strict"});}
+      catch{t=db.transaction(["tracks","chunks"],"readwrite");}
+      t.objectStore("tracks").delete(localId);
+      const store=t.objectStore("chunks");
+      const q=store.index("byTrack").getAllKeys(localId);
+      q.onsuccess=()=>{for(const key of q.result)store.delete(key);};
+      t.oncomplete=()=>resolve();
+      t.onabort=()=>reject(t.error||new Error("未能清理已确认的本地分片"));
     });
   },
 

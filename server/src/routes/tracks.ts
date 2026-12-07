@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { z } from "zod";
 import { db, type RecordingRow, type TrackRow } from "../lib/db.js";
@@ -123,12 +124,13 @@ export function registerTrackRoutes(app: FastifyInstance): void {
     fs.renameSync(tmpPath,filePath);
     if(solo){const dir=fs.openSync(path.dirname(filePath),"r");try{fs.fsyncSync(dir);}finally{fs.closeSync(dir);}}
     db.transaction(()=>{
-      db.prepare("INSERT INTO chunks (track_id,idx,size_bytes,received_at) VALUES(?,?,?,?)").run(trackId,idx,body.length,Date.now());
+      const sha=solo?createHash("sha256").update(body).digest("hex"):null;
+      db.prepare("INSERT INTO chunks (track_id,idx,size_bytes,received_at,sha256) VALUES(?,?,?,?,?)").run(trackId,idx,body.length,Date.now(),sha);
       db.prepare("UPDATE tracks SET size_bytes=size_bytes+? WHERE id=?").run(body.length,trackId);
     })();
 
     // If finalize already declared the total, this chunk may complete the upload.
-    if (track.final_chunk_count !== null) checkTrackUploaded(trackId);
+    if (!solo && track.final_chunk_count !== null) checkTrackUploaded(trackId);
     if(solo)kickLocalAsr();
     return { ok: true };
   });

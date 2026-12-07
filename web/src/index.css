@@ -16,3 +16,30 @@ body {
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
+
+.meeting-summary-doc {font-size:.9rem;line-height:1.8;overflow-wrap:anywhere}
+.meeting-summary-doc > :first-child {margin-top:0}
+.meeting-summary-doc > :last-child {margin-bottom:0}
+.meeting-summary-doc p,.meeting-summary-doc ul,.meeting-summary-doc ol,.meeting-summary-doc blockquote,.meeting-summary-doc pre,.meeting-summary-table {margin:.65rem 0 1rem}
+.meeting-summary-doc h1,.meeting-summary-doc h2,.meeting-summary-doc h3,.meeting-summary-doc h4,.meeting-summary-doc h5,.meeting-summary-doc h6 {font-weight:650;line-height:1.35;margin:1.2rem 0 .5rem;color:#f4f4f7}
+.meeting-summary-doc h1 {font-size:1.35rem}
+.meeting-summary-doc h2 {font-size:1.16rem}
+.meeting-summary-doc h3 {font-size:1rem}
+.meeting-summary-doc strong {font-weight:700;color:#fafafa}
+.meeting-summary-doc ul {list-style:disc}
+.meeting-summary-doc ol {list-style:decimal}
+.meeting-summary-doc ul,.meeting-summary-doc ol {padding-inline-start:1.55rem}
+.meeting-summary-doc li + li {margin-top:.26rem}
+.meeting-summary-doc li > p {margin-bottom:.32rem}
+.meeting-summary-doc .task-list-item {list-style:none}
+.meeting-summary-doc .task-list-item input {margin-inline-end:.5rem}
+.meeting-summary-doc a {color:#c4b5fd;text-decoration:underline;text-underline-offset:.18em}
+.meeting-summary-doc blockquote {border-inline-start:3px solid #8b7bc5;padding-inline-start:.9rem;color:#d1c9e7}
+.meeting-summary-doc pre {white-space:pre;overflow-x:auto;padding:.65rem .8rem;border-radius:.55rem;background:#0e0d14}
+.meeting-summary-doc code {font-size:.9em;background:#ffffff12;border-radius:.25rem;padding:.1em .25em}
+.meeting-summary-doc pre code {background:none;padding:0}
+.meeting-summary-doc hr {border:0;border-top:1px solid #ffffff20;margin:1.15rem 0}
+.meeting-summary-table {max-width:100%;overflow-x:auto}
+.meeting-summary-doc table {width:100%;border-collapse:collapse;font-size:.86rem}
+.meeting-summary-doc th,.meeting-summary-doc td {border:1px solid #ffffff20;padding:.5rem .68rem;vertical-align:top}
+.meeting-summary-doc th {background:#ffffff0d;font-weight:650}

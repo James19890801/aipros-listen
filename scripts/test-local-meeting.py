@@ -48,7 +48,7 @@ def req(path,method='GET',data=None,token=None,raw=False):
 with tempfile.TemporaryDirectory(prefix='tributary-local-test-') as d:
  env=dict(os.environ,PORT=str(port),TRIBUTARY_DATA_DIR=d,NODE_ENV='production',ICE_SERVERS='[]',LOG_LEVEL='warn')
  def start():
-  p=subprocess.Popen(['node','server/dist/index.js'],cwd=ROOT,env=env)
+  p=subprocess.Popen([os.environ.get('TRIBUTARY_NODE','node'),os.environ.get('TRIBUTARY_TEST_NODE','server/dist/index.js')],cwd=ROOT,env=env)
   try:wait_for(lambda:req('/api/health')[0]==200)
   except: p.terminate();p.wait(timeout=5);raise
   return p
@@ -79,10 +79,17 @@ with tempfile.TemporaryDirectory(prefix='tributary-local-test-') as d:
   assert req(t+'/chunks/1','PUT',b,token,True)[0]==200
   wait_for(lambda:req(mp)[1]['lines'],5)
   assert len(req(mp)[1]['lines'])==1, 'partial tail must wait for finalize'
+  cursor=req(mp)[1]['lineCursor']
+  unchanged=req(mp+'?after='+str(cursor))[1]
+  assert unchanged['lineDelta'] and not unchanged['lines']
+
   assert req(mp)[1]['stopped'] is None
   assert req(mp+'/stop','POST',{'interrupted':True})[0]==200
   assert req(t+'/finalize','POST',{'finalChunkCount':3},token)[0]==200
   wait_for(lambda:req(mp)[1]['summaryState']=='ready')
+  changed=req(mp+'?after='+str(cursor))[1]
+  assert changed['lineDelta'] and len(changed['lines'])==1 and changed['lineCursor']>cursor
+
   data=req(mp+'/wav/'+track,raw=True)[1]
   with wave.open(io.BytesIO(data),'rb') as wav:
    assert (wav.getnchannels(),wav.getframerate(),wav.getsampwidth())==(1,16000,2)
@@ -116,4 +123,3 @@ with tempfile.TemporaryDirectory(prefix='tributary-local-test-') as d:
    assert want.digest()==got.digest()
    print('PASS：4800 个 PCM 分片，四小时音频导出 460800000 字节且 SHA-256 一致；非墙钟四小时。',flush=True)
  finally:stop(p)
-
