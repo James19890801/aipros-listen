@@ -18,6 +18,8 @@ const english = {
   "返回操作":"Back",
   "导出与复制":"Export & copy",
   "有新发言时更新洞察和脉络。":"Update insights and the map with new speech.",
+  "收起脉络":"Hide topic tree",
+  "展开脉络":"Show topic tree",
   "返回脉络":"Back to map",
   "下一条待澄清":"Next open question",
   "脉络":"Map",
