@@ -157,6 +157,8 @@ const english = {
   "等待音频保存": "Saving audio",
   "请先配置 ASR": "Set up transcription",
   "请配置总结模型": "Set up a model",
+  "正在自动补转":"Recovering transcript",
+  "音频已保存，正在自动补转。":"Audio saved. Recovering the transcript automatically.",
   "正在补齐原文": "Finishing transcript",
   "等待自动总结": "Waiting for notes",
   "请在播放器中点击播放": "Press play in the audio player.",

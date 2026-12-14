@@ -68,6 +68,12 @@ pnpm start
 2. 点击「结束录音」，确认原文定稿和录音可导出。已配置纪要服务时，「会后总结」会在后台生成，完成后即可导出。
 3. 没听到声音：先检查浏览器及系统麦克风权限、输入设备是否正确。听得到却没出字：检查是否处于云端转写，以及 ASR 的接口地址、模型、API Key、工作空间权限和额度。已有原文但没纪要：检查智能体 ID、工作空间地址、总结密钥和百炼额度；先在百炼控制台用同一智能体试一段虚构文本。
 
+### 录音结束后的自动恢复
+
+转写暂时中断时，后台从最后一个已确认的音频分片续转，逐步缩短失败片段。关闭网页后需要保持本地服务运行，重启服务也会继续处理。进度按已完成的音频分片数计算，覆盖全部分片后自动生成已配置的纪要。录音损坏或凭据失效时，请按界面提示处理。
+
+可选的本机补转需要运行项目的本地识别服务，并给会议服务设置 `TRIBUTARY_LOCAL_ASR_PORT` 指向该服务的本机端口。开启后，百炼流式转写连续失败两次会尝试用它补齐卡住的片段。本地转写模式保持在本机处理。
+
 ### 5. 可选的会议助手
 
 在会议列表与正文、正文与助手之间拖动分隔条可调整宽度，双击恢复默认。界面支持中英文和明暗主题。启用会议助手后，可以在右侧查看实时洞察、跟随话题脉络、跳回原文及追问。单句润色只在点击后生成建议，保留原始转写。
@@ -110,6 +116,7 @@ node scripts/test-upload-retry.cjs
 for task in context insights map editions; do node "scripts/test-meeting-$task.mjs"; done
 python3 scripts/test-editorial-meeting.py
 python3 scripts/test-assistant-http.py
+python3 scripts/test-meeting-autorecovery.py
 ```
 
 可用 `TRIBUTARY_NODE` 指定 Node 路径。四小时测试是**等量合成 PCM**，不是实际麦克风连续录制的承诺。Sherpa 原声测试另需本地模型及 macOS 语音合成。

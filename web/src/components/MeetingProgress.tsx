@@ -3,7 +3,8 @@ import {Glyph} from "./ListeningControls";
 
 type State={
  summaryState:string;summaryConfigured:boolean;asrConfigured:boolean;writing?:string;
- pendingAudio:number;error:string|null;asrError?:string;
+ pendingAudio:number;error:string|null;asrError?:string;autoRetry?:boolean;
+ tracks?:{uploaded:number;finalized?:number}[];
  archive?:{status:string;error?:string|null};finalPass?:{status:string;error?:string|null};
  rebuild?:{status:string;processed:number;total:number;error?:string|null};
  lines:{at:number;text:string}[];
@@ -23,9 +24,14 @@ export function noteStep(d:State,waiting:boolean):Step|null {
  }
  if(pass==="failed")return {index:1,title:tr("原文未定稿"),problem:d.finalPass?.error||d.rebuild?.error||tr("原文未定稿"),action:"transcribe"};
  if(d.summaryState==="ready")return null;
- if(d.asrError&&waiting)return {index:1,title:tr("原文未定稿"),problem:d.asrError,action:"segments"};
+ if(d.asrError&&waiting&&!d.autoRetry)return {index:1,title:tr("原文未定稿"),problem:d.asrError,action:"segments"};
  if(!d.asrConfigured&&!d.lines.length)return {index:1,title:tr("原文未定稿"),problem:tr("请先配置 ASR"),action:"settings"};
- if(waiting)return {index:1,title:tr("正在补齐原文")};
+ if(waiting){
+   const done=d.tracks?.reduce((n,t)=>n+(t.finalized??0),0)??0;
+   const total=d.tracks?.reduce((n,t)=>n+t.uploaded,0)??0;
+   const title=d.autoRetry?tr("正在自动补转"):tr("正在补齐原文");
+   return {index:1,title:title+(total?" · "+Math.floor(100*done/total)+"%":"")};
+ }
  if(!d.summaryConfigured)return {index:2,title:tr("纪要暂未生成"),problem:tr("请配置总结模型"),action:"settings"};
  if(d.summaryState==="failed"){
    if(!d.lines.length)return {index:1,title:tr("没有识别到语音"),problem:tr("请先回听，确认有声音后再转写。"),action:"transcribe"};

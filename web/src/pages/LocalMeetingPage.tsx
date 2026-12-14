@@ -56,7 +56,7 @@ function editionText(edition:Edition,mode:Mode){
 type Entry={id:string;abstract?:string;title:string;started:number;stopped:number|null;stage:string;interrupted:number};
 type Line={key:string;at:number;text:string};
 type Track={id:string;at:number;ready:boolean;uploaded:number;finalized?:number;expected:number|null;seconds:number};
-type Detail={id:string;edition?:Edition;writing?:string;abstract?:string;title:string;started:number;stopped:number|null;interrupted:boolean;template:string;summary:string|null;summaryState:string;error:string|null;asrConfigured:boolean;summaryConfigured:boolean;lines:Line[];lineCursor?:number;lineDelta?:boolean;lineRevision?:string;rebuild?:{status:"running"|"ready"|"failed";processed:number;total:number;error?:string|null};previousVersion?:string;finalPass?:{status:"draft"|"waiting_archive"|"running"|"ready"|"failed";error?:string|null};archive?:{status:"queued"|"sealing"|"ready"|"failed";error?:string|null};partial?:Line[];tracks:Track[];pendingAudio:number;asrError?:string};
+type Detail={id:string;edition?:Edition;writing?:string;abstract?:string;title:string;started:number;stopped:number|null;interrupted:boolean;template:string;summary:string|null;summaryState:string;error:string|null;asrConfigured:boolean;summaryConfigured:boolean;lines:Line[];lineCursor?:number;lineDelta?:boolean;lineRevision?:string;rebuild?:{status:"running"|"ready"|"failed";processed:number;total:number;error?:string|null};previousVersion?:string;finalPass?:{status:"draft"|"waiting_archive"|"running"|"ready"|"failed";error?:string|null};archive?:{status:"queued"|"sealing"|"ready"|"failed";error?:string|null};partial?:Line[];tracks:Track[];pendingAudio:number;autoRetry?:boolean;asrError?:string};
 // 最小配置预设：阿里云百炼公开接口，用户只需填一把 DashScope API Key。
 const BAILIAN_PRESET={asrKind:"bailian-stream" as const,asrUrl:"https://dashscope.aliyuncs.com/api-ws/v1/inference",asrModel:"qwen-audio-3.1-asr-flash-streaming",language:"zh",summaryKind:"chat" as const,summaryUrl:"https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",summaryModel:"qwen-plus"};
 type Settings={asrMode?:"local"|"cloud";asrKind?:"multipart"|"bailian-audio"|"bailian-stream";summaryKind?:"assistant"|"chat"|"bailian-app"|"bailian-managed";asrUrl?:string;asrModel?:string;language?:string;summaryUrl?:string;summaryModel?:string;template?:string;hasAsrKey?:boolean;hasSummaryKey?:boolean};
@@ -667,7 +667,7 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
   ...(!d.stopped?[{id:"template",label:showTemplate?tr("收起本场模板"):tr("本场总结模板"),run:()=>reveal("template")}]:[]),
   ...(d.stopped&&!d.pendingAudio&&d.tracks.some(t=>t.ready&&t.uploaded>0)?[{id:"redo",label:tr("从录音重新转写"),disabled:d.rebuild?.status==="running",run:rebuildTranscript}]:[]),
   ...(d.previousVersion?[{id:"previous",label:tr("导出上一版"),run:exportPrevious}]:[]),
-  ...(d.asrError?[{id:"retry",label:tr("补转失败段"),run:()=>void api(M+"/"+d.id+"/retry",{body:{}}).then(()=>refresh()).catch(e=>setError(errorText(e)))}]:[]),
+  ...(d.asrError&&!d.autoRetry?[{id:"retry",label:tr("补转失败段"),run:()=>void api(M+"/"+d.id+"/retry",{body:{}}).then(()=>refresh()).catch(e=>setError(errorText(e)))}]:[]),
   ]),
   ...(edition?[{id:"all",label:tr("导出完整会议记录"),run:()=>{
     if(!d.edition)return;
@@ -910,7 +910,7 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
     </section>}
       {d&&tab==="transcript"&&<>
     {d?.interrupted&&<p className="mt-3 text-sm text-amber-300">{tr("录音曾中断；缺录区间不计为已有证据。")}</p>}
-    {d?.asrError&&<p className="mt-3 text-sm text-rec">{d.asrError}</p>}
+    {d?.asrError&&(!d.stopped||!d.autoRetry)&&<p className={"mt-3 text-sm "+(d.autoRetry?"text-gray-500":"text-rec")} role="status">{d.autoRetry?tr("音频已保存，正在自动补转。"):d.asrError}</p>}
     {d?.finalPass?.status==="failed"&&!d.rebuild?.error&&<p className="mt-3 text-sm text-rec" role="alert">{d.finalPass.error}</p>}
     {d?.rebuild?.status==="failed"&&<p className="mt-3 text-sm text-rec" role="alert">{d.rebuild.error}</p>}
     <div className="ears-transcript mt-4">

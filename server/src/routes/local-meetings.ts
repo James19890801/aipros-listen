@@ -172,6 +172,8 @@ function state(m: Local, after?: number, revision="") {
  const prior=(db.prepare("SELECT id FROM local_asr_rebuilds WHERE meeting_id=? AND status='ready' ORDER BY started_at DESC,rowid DESC LIMIT 1").get(m.id) as {id:string}|undefined)?.id??"";
  const rebuild=latestRebuild(m.id);
  const archive=m.stopped?archiveStatus(m.id):undefined;
+ const retry=db.prepare("SELECT r.error FROM local_meeting_retry r JOIN tracks t ON t.id=r.track_id WHERE t.recording_id=? ORDER BY r.tries DESC LIMIT 1").get(m.id) as {error:string}|undefined;
+ const needsAttention=retry&&/校验|缺少配置|HTTP 4(?!08|29)/.test(retry.error);
  const progress=rebuild?.status==="running"?(db.prepare("SELECT coalesce(sum(last-first+1),0) AS n FROM local_asr_rebuild_segments WHERE job_id=?").get(rebuild.id) as {n:number}).n:0;
  const delta=after!==undefined&&after<=cursor&&revision===prior;
  const ls=delta?db.prepare("SELECT s.* FROM local_meeting_segments s JOIN tracks t ON t.id=s.track_id WHERE t.recording_id=? AND s.rowid>? ORDER BY s.at,s.track_id,s.first").all(m.id,after) as Segment[]:lines(m.id);
@@ -198,7 +200,8 @@ function state(m: Local, after?: number, revision="") {
    archive:archive?{status:archive.status,error:archive.error}:m.stopped&&ts.some(t=>t.size_bytes>0)&&!countBad(ts)?{status:"queued"}:undefined,
    tracks:trackState,
    pendingAudio: countBad(ts),
-   asrError:(db.prepare("SELECT r.error FROM local_meeting_retry r JOIN tracks t ON t.id=r.track_id WHERE t.recording_id=? LIMIT 1").get(m.id) as {error:string}|undefined)?.error,
+   autoRetry:!!retry&&!needsAttention,
+   asrError:retry?.error,
  };
 }
 function wavHead(n: number) {
@@ -235,7 +238,18 @@ const cloudStreams=new Map<string,BailianSpeechStream>();
 function cancelCloud(trackId:string){
  const s=cloudStreams.get(trackId);if(s){s.close();cloudStreams.delete(trackId);}
 }
-function oneCloudStream(t:TrackRow,b:number,cfg:EffectiveSettings){
+// Only use the paired loopback recognizer. Never switch local-only audio to a cloud service.
+async function repairWithLocalAsr(t:TrackRow,b:number){
+ if(!localStreams.has(t.id)){
+   if(!localAsrPort)return false;
+   const r=await fetch(localAsrBase+"/health",{redirect:"error",signal:AbortSignal.timeout(1500)});
+   if(!r.ok)return false;
+   const service=await r.json() as {ready?:boolean;model?:string};
+   if(!service.ready||!service.model?.startsWith("sherpa-onnx-"))return false;
+ }
+ return oneLocalAsrChunk(t,b,undefined,false,true);
+}
+function oneCloudStream(t:TrackRow,b:number,cfg:EffectiveSettings,attempts:number){
  let s=cloudStreams.get(t.id);
  if(s&&s.start!==b){cancelCloud(t.id);s=undefined;}
  const pending=db.prepare("SELECT idx,size_bytes,sha256 FROM chunks WHERE track_id=? AND idx>=? ORDER BY idx LIMIT 12");
@@ -261,7 +275,10 @@ function oneCloudStream(t:TrackRow,b:number,cfg:EffectiveSettings){
  }
  if(s.phase!=="ready"||s.closeSent)return;
  if(s.buffered>256000)throw Error("阿里云流式连接积压");
- const rotate=()=>s.bytes>=960000||(s.bytes>=384000&&s.atSentenceBoundary);
+ // Shift the boundary on replay. Retrying identical PCM can produce the
+ // same unconfirmed sentence indefinitely, even after task-finished.
+ const windowMs=[30000,12000,6000,3000,1000][Math.min(attempts,4)];
+ const rotate=()=>s.bytes>=windowMs*32||(s.bytes>=384000&&s.atSentenceBoundary);
  let budget=96000;
  for(const c of pending.all(t.id,s.next) as Chunk[]){
    if(c.idx!==s.next||(t.final_chunk_count!==null&&c.idx>=t.final_chunk_count)||rotate()||budget<=0)break;
@@ -290,7 +307,7 @@ function readRecordedChunk(t:TrackRow,idx:number,expected?:{size_bytes:number;sh
  if(archive&&valid(archive))return archive;
  throw Object.assign(new Error("本地识别发现保存的音频分片未通过校验。"),{code:"AUDIO_CHECKSUM"});
 }
-async function oneLocalAsrChunk(t:TrackRow,b:number,job?:Rebuild,archivedOnly=false):Promise<boolean>{
+async function oneLocalAsrChunk(t:TrackRow,b:number,job?:Rebuild,archivedOnly=false,repair=false):Promise<boolean>{
  const streamKey=job?job.id+":"+t.id:t.id;
  if(t.final_chunk_count!==null&&b>=t.final_chunk_count){localStreams.delete(streamKey);return false;}
  let c=localStreams.get(streamKey);
@@ -309,13 +326,13 @@ async function oneLocalAsrChunk(t:TrackRow,b:number,job?:Rebuild,archivedOnly=fa
  // Current audio must not wait behind offline re-decoding when the durable queue is behind.
  const newest=db.prepare("SELECT max(idx) AS idx FROM chunks WHERE track_id=?").get(t.id) as {idx:number|null};
  const pass=job?undefined:finalPass(t.recording_id);
- const fast=!job&&(pass?.status==="draft"||pass?.status==="waiting_archive"||(newest.idx!==null&&newest.idx-c.next>=6));
+ const fast=!job&&!repair&&(pass?.status==="draft"||pass?.status==="waiting_archive"||(newest.idx!==null&&newest.idx-c.next>=6));
  const qs=new URLSearchParams();
  if(final)qs.set("finish","1");
  if(fast)qs.set("fast","1");
  const extra=qs.size?"?"+qs.toString():"";
  const result=await fetch(localAsrBase+"/stream/"+c.sid+"/"+(c.next-c.first)+extra,{
-   method:"POST",headers:{"Content-Type":"application/octet-stream"},body,redirect:"error",signal:AbortSignal.timeout(8000)
+   method:"POST",headers:{"Content-Type":"application/octet-stream"},body,redirect:"error",signal:AbortSignal.timeout(repair?20000:8000)
  });
  if(result.status===409){
    localStreams.delete(streamKey);
@@ -341,7 +358,7 @@ async function oneLocalAsrChunk(t:TrackRow,b:number,job?:Rebuild,archivedOnly=fa
    localStreams.delete(streamKey);
  }else {
    c.next=next;c.bytes+=body.byteLength;c.text=data.text.slice(0,20000);
-   if(!job)db.prepare("DELETE FROM local_meeting_retry WHERE track_id=?").run(t.id);
+   if(!job&&!repair)db.prepare("DELETE FROM local_meeting_retry WHERE track_id=?").run(t.id);
  }
  if(!job)notifyText(t.recording_id);
  kickLocalAsr();
@@ -408,8 +425,8 @@ async function oneRebuild(){
    const v=(e as NodeJS.ErrnoException).code;
    if(v==="ENOENT"){finishBad("录音文件缺失，旧原文和总结未改动。");return;}
    if(v==="AUDIO_CHECKSUM"){finishBad("保存的音频未通过完整性校验，旧原文和总结未改动。");return;}
-   if(job.tries>=7){finishBad("本地识别暂不可用。可以用保存的录音再试，旧原文和总结未改动。");return;}
-   db.prepare("UPDATE local_asr_rebuilds SET tries=tries+1,retry_at=?,updated_at=? WHERE id=?").run(now()+Math.min(15000,1000*2**job.tries),now(),job.id);
+   // Unavailable local service is transient. Verified missing/corrupt audio above stays terminal.
+   db.prepare("UPDATE local_asr_rebuilds SET tries=tries+1,retry_at=?,updated_at=? WHERE id=?").run(now()+Math.min(120000,1000*2**Math.min(job.tries,7)),now(),job.id);
  }
 }
 async function oneAsr() {
@@ -422,8 +439,8 @@ async function oneAsr() {
      if(isLocal||cfg.asrKind!=="bailian-stream")cancelCloud(t.id);
      if(!isLocal&&!cfg.asrUrl)continue;
      const fail=db.prepare("SELECT * FROM local_meeting_retry WHERE track_id=?").get(t.id) as {tries:number;retry_at:number}|undefined;
-     // Keep probing transient connectivity during a live take. Cap retries when the meeting ends.
-     if(fail&&(fail.retry_at>now()||(!isLocal&&!t.live&&fail.tries>=8)))continue;
+     // The persisted cursor survives restarts, including rows parked by the old eight-try limit.
+     if(fail&&fail.retry_at>now())continue;
      const b=(db.prepare("SELECT coalesce(max(last),-1)+1 AS b FROM local_meeting_segments WHERE track_id=?").get(t.id) as {b:number}).b;
      if(isLocal){
        try{if(await oneLocalAsrChunk(t,b))return;}
@@ -434,13 +451,23 @@ async function oneAsr() {
        }
        continue;
      }
+     if(cfg.asrKind==="bailian-stream"&&fail&&fail.tries>=2&&!cloudStreams.has(t.id)){
+       try{
+         if(await repairWithLocalAsr(t,b))return;
+         // A live repair may simply be waiting for the next captured chunk.
+         if(localStreams.has(t.id))continue;
+       }
+       catch{localStreams.delete(t.id);}
+     }
      localStreams.delete(t.id);
      if(cfg.asrKind==="bailian-stream"){
-       try{oneCloudStream(t,b,cfg);}
-       catch{
+       try{oneCloudStream(t,b,cfg,fail?.tries??0);}
+       catch(e){
          cancelCloud(t.id);
          const tries=(fail?.tries||0)+1;
-         db.prepare("INSERT OR REPLACE INTO local_meeting_retry VALUES(?,?,?,?)").run(t.id,tries,now()+Math.min(t.live?15000:120000,2**Math.min(tries,8)*1000)+Math.floor(Math.random()*500),!t.live&&tries>=8?"转写已暂停，可在更多操作中补转。":"转写中断，录音已保留，正在自动重连。");
+         const reason=(e as NodeJS.ErrnoException).code==="AUDIO_CHECKSUM"?"录音校验失败，已保留现有原文。":
+           e instanceof Error&&e.message.includes("缺少配置")?e.message:"音频已保存，正在自动补转。";
+         db.prepare("INSERT OR REPLACE INTO local_meeting_retry VALUES(?,?,?,?)").run(t.id,tries,now()+Math.min(t.live?15000:120000,2**Math.min(tries,8)*1000)+Math.floor(Math.random()*500),reason);
        }
        continue;
      }
@@ -487,7 +514,7 @@ async function oneAsr() {
        kickLocalAsr(); // Drain the next durable window without an artificial timer delay.
      }catch(e){
        const tries=(fail?.tries||0)+1;
-       db.prepare("INSERT OR REPLACE INTO local_meeting_retry VALUES(?,?,?,?)").run(t.id,tries,now()+Math.min(120000,2**tries*1000),safeError(e));
+       db.prepare("INSERT OR REPLACE INTO local_meeting_retry VALUES(?,?,?,?)").run(t.id,tries,now()+Math.min(120000,2**Math.min(tries,7)*1000),safeError(e));
      }
      return;
    }
@@ -805,6 +832,10 @@ export function registerLocalMeetingRoutes(app: FastifyInstance) {
      db.prepare("UPDATE recordings SET stopped_at_ms=COALESCE(stopped_at_ms,?),status='uploading' WHERE id=? AND stopped_at_ms IS NULL").run(t,id);
      db.prepare("UPDATE sessions SET ended_at=COALESCE(ended_at,?),status='ended' WHERE id=?").run(t,m.session_id);
    })();
+   if(!m.stopped){
+     db.prepare("UPDATE local_meeting_retry SET retry_at=0 WHERE track_id IN (SELECT id FROM tracks WHERE recording_id=?)").run(id);
+     kickLocalAsr();
+   }
    notifyText(id);
    return {ok:true};
  });
