@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'lt-insights-'));
+process.env.TRIBUTARY_DATA_DIR=root;
+const lib='../server/'+(process.env.TRIBUTARY_TEST_DIST||'dist')+'/lib/';
+const {db}=await import(lib+'db.js');
+const {registerInsights}=await import(lib+'meeting-insights.js');
+const {createAuthToken}=await import(lib+'auth.js');
+const routes={};
+let close;
+try{
+ assert.equal(path.dirname(db.name),root);
+ db.pragma("foreign_keys=OFF");
+ db.exec(`CREATE TABLE local_meetings(id TEXT PRIMARY KEY,user_id TEXT,started INTEGER,stopped INTEGER);
+ CREATE TABLE local_meeting_segments(track_id TEXT,at INTEGER,text TEXT);
+ INSERT INTO users VALUES ('owner','u','u','',0),('other','v','v','',0);
+ INSERT INTO local_meetings VALUES('a','owner',1,null),('b','owner',2,3);
+ INSERT INTO tracks(id,recording_id,session_id,participant_id,type,mime_type,created_at) VALUES ('aa','a','','','','',0),('bb','b','','','','',0);
+ INSERT INTO local_meeting_segments VALUES('aa',1000,'今天先完成设计，下周根据反馈决定是否发布。'),('bb',2000,'另一场会议将聚焦如何安排测试以及验收。');`);
+ let calls=0;
+ const agent={async complete(){await this.start();return this.read()},localUserId:'owner',start:async()=>{calls++;throw Error('offline')},read:async()=>'有效的洞察'};
+ const tick=registerInsights({get:(url,fn)=>routes[url.endsWith('/insights')?'read':'prefs']=fn,post:(_,fn)=>routes.save=fn,addHook:(_,fn)=>close=fn},agent);
+ const request=(key,id='a',body,user='owner')=>routes[key]({params:{id},headers:{authorization:'Bearer '+createAuthToken(user)},body},{code:status=>({send:()=>status})});
+ const prefs=await request('prefs');
+ assert.equal(await request('read','a',null,'other'),404);
+ await tick();await tick();assert.equal(calls,1);assert((await request('read')).failed);
+ db.exec("UPDATE local_meetings SET stopped=5 WHERE id='a';UPDATE local_meetings SET stopped=NULL WHERE id='b'");
+ await tick();assert.equal(calls,2); // Previous meeting's retry timer cannot block a new one.
+ await request('save','b',{...prefs,focus:'待办与分工'});
+ agent.start=async()=>{calls++;return 'ok'};
+ const task=tick();
+ await request('save','b',{...prefs,enabled:false});
+ await task;assert.equal(calls,3);assert.equal((await request('read','b')).items.length,0);
+ await request('save','b',prefs);
+ agent.read=async()=>{db.exec("UPDATE local_meetings SET stopped=6 WHERE id='b'");return '最后一条已完成'};
+ await Promise.all([tick(),tick()]);
+ const feed=await request('read','b');
+ assert.equal(calls,4);assert(!feed.pending&&!feed.failed);assert.equal(feed.items.length,1);
+ assert.equal(feed.items[0].text,'最后一条已完成');
+ assert.equal((await request('read')).items.length,0);
+ console.log('PASS meeting isolation, focus change, disabling during request, single flight and last response after stop');
+} finally {await close?.();db.close();fs.rmSync(root,{recursive:true,force:true})}

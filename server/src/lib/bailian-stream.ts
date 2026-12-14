@@ -22,7 +22,7 @@ export class BailianSpeechStream {
  closeSent=0;
  phase:"connecting"|"ready"|"finished"|"failed"="connecting";
  private readonly socket:WebSocket;
- constructor(url:string,key:string,readonly start:number,readonly at:number,language:string,onUpdate:()=>void){
+ constructor(url:string,key:string,readonly start:number,readonly at:number,language:string,onUpdate:()=>void,onText:()=>void=()=>{},terms:string[]=[]){
   this.socket=new (WebSocket as unknown as NodeSocket)(bailianStreamURL(url),{headers:{Authorization:"Bearer "+key}});
   const fail=()=>{if(this.phase!=="finished"){this.phase="failed";onUpdate();}};
   this.socket.addEventListener("error",fail);
@@ -30,7 +30,7 @@ export class BailianSpeechStream {
   this.socket.addEventListener("open",()=>{
    const languages=[...new Set(language.split(/[,，\s]+/u).filter(v=>/^[a-z]{2,3}(?:-[a-zA-Z0-9]+)*$/.test(v)))];
    try{this.send("run-task",{task_group:"audio",task:"asr",function:"recognition",model:BAILIAN_STREAM_MODEL,
-     parameters:{format:"pcm",sample_rate:16000,intermediate_result_enabled:true,...(languages.length?{language_hints:languages}:{})},input:{}});}
+     parameters:{format:"pcm",sample_rate:16000,intermediate_result_enabled:true,...(languages.length?{language_hints:languages}:{})},input:terms.length?{context:[{role:"user",content:[{type:"input_text",text:"本次讨论的术语包括"+terms.join("、")+"。"}]}]}:{}});}
    catch{fail();}
   });
   this.socket.addEventListener("message",({data})=>{
@@ -48,14 +48,17 @@ export class BailianSpeechStream {
      const t=Math.max(0,Math.min(this.bytes/32,Number(s.begin_time)||0));
      const end=Math.max(t,Math.min(this.bytes/32,Number(s.end_time)||t));
      const key=String(s.sentence_id??t);
-     if(!this.sentences.get(key)?.final)this.sentences.set(key,{key,at:t,end,text:s.text.trim().slice(0,20000),final:s.sentence_end===true});
+     if(!this.sentences.get(key)?.final){
+       this.sentences.set(key,{key,at:t,end,text:s.text.trim().slice(0,20000),final:s.sentence_end===true});
+       onText();
+     }
     }
    }
   });
  }
  get next(){return this.start+this.parts.length;}
  get buffered(){return this.socket.bufferedAmount;}
- get expired(){const n=Date.now();return (this.phase==="connecting"&&n-this.born>12000)||(!!this.closeSent&&n-this.closeSent>15000);}
+ get expired(){if(this.phase==="finished")return false;const n=Date.now();return (this.phase==="connecting"&&n-this.born>12000)||(!!this.closeSent&&n-this.closeSent>15000);}
  push(idx:number,raw:Buffer){
   if(this.phase!=="ready"||this.closeSent||idx!==this.next||!raw.length||raw.length%2)throw Error("无效的流式音频分片");
   this.parts.push({idx,from:this.bytes});
@@ -71,6 +74,8 @@ export class BailianSpeechStream {
  }
  rows(){
   if(this.phase!=="finished"||!this.closeSent||!this.parts.length)throw Error("流式识别未确认完成");
+  // Never certify a window as silence when the recognizer only delivered partial text.
+  if(this.previews().some(s=>!s.final))throw Error("存在尚未定稿的流式发言");
   // Index each sentence by its starting audio chunk. Empty leading ranges
   // preserve contiguous coverage even when the track begins in silence.
   const rows=new Map<number,{first:number;last:number;at:number;text:string}>();

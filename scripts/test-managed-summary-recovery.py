@@ -43,8 +43,9 @@ globalThis.fetch=(url,init)=>{
 ''')
     env=dict(os.environ,PORT=str(port),TRIBUTARY_DATA_DIR=d,NODE_ENV='production',
              ICE_SERVERS='[]',LOG_LEVEL='warn',SUMMARY_FIXTURE_PORT=str(remote.server_port))
-    def start():
-        p=subprocess.Popen([os.environ.get('TRIBUTARY_NODE','node'),'--import',str(hook),os.environ.get('TRIBUTARY_TEST_NODE','server/dist/index.js')],cwd=ROOT,env=env)
+    current=os.environ.get('TRIBUTARY_TEST_NODE','server/dist/index.js')
+    def start(build=current):
+        p=subprocess.Popen([os.environ.get('TRIBUTARY_NODE','node'),'--import',str(hook),build],cwd=ROOT,env=env)
         wait_for(lambda:req('/api/health')[0]==200,30)
         return p
     def stop(p):
@@ -67,7 +68,7 @@ globalThis.fetch=(url,init)=>{
         assert Managed.sends==1 and Managed.sessions==1
         stop(p);p=None
         Managed.return_final=True
-        p=start()
+        p=start(os.environ.get('TRIBUTARY_TEST_RESTART_NODE',current))
         wait_for(lambda:req(mp)[1]['summaryState']=='ready',30)
         assert req(mp)[1]['summary']=='已接回迟到总结'
         assert Managed.sends==1 and Managed.sessions==1,(Managed.sends,Managed.sessions)

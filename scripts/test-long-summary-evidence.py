@@ -2,14 +2,14 @@
 from pathlib import Path
 base_test=Path(__file__).with_name('test-local-meeting.py')
 exec(base_test.read_text().split('with tempfile.TemporaryDirectory')[0],globals())
-import re
+import re, sqlite3
 class Fixture(http.server.BaseHTTPRequestHandler):
     summaries=[]
     asr=0
     def do_POST(self):
         raw=self.rfile.read(int(self.headers['Content-Length']))
         if self.path.startswith('/stream/'):
-            k=raw[0];self.__class__.asr+=1
+            k=raw[1];self.__class__.asr+=1  # Stable input marker across live and final ASR.
             out={'text':f'条目{k:02d}开始，负责人待确认，'+'会议资料待核对。'*105+f'条目{k:02d}结束','final':True}
         else:
             msg=json.loads(raw)['messages']
@@ -29,9 +29,13 @@ with tempfile.TemporaryDirectory(prefix='tributary-long-summary-') as d:
         assert req('/api/local/settings','POST',{'asrMode':'local','summaryUrl':f'http://127.0.0.1:{mock.server_port}/summary','summaryModel':'仅测试','template':'只写风险与待办'} )[0]==200
         m=str(uuid.uuid4());t=str(uuid.uuid4()); mp='/api/local/meetings/'+m
         token=req('/api/local/meetings','POST',{'id':m,'title':'长会测试'})[1]['token']
+        # Timestamp validation belongs to the original, still-supported legacy format.
+        # Newly created meetings use editorial mode (covered by test-editorial-meeting).
+        with sqlite3.connect(Path(d)/'tributary.db') as db:
+            assert db.execute("UPDATE local_meetings SET summary_style='legacy' WHERE id=?",(m,)).rowcount==1
         assert req('/api/tracks','POST',{'recordingId':m,'clientTrackId':t,'type':'pcm','startOffsetMs':0,'mimeType':'audio/pcm;rate=16000;channels=1;format=s16le'},token)[0]==200
         tp='/api/tracks/'+t
-        for i in range(21):assert req(tp+'/chunks/'+str(i),'PUT',bytes([i,18])*16000,token,True)[0]==200
+        for i in range(21):assert req(tp+'/chunks/'+str(i),'PUT',bytes([16,i])*16000,token,True)[0]==200
         assert req(mp+'/stop','POST',{'interrupted':True})[0]==200
         assert req(tp+'/finalize','POST',{'finalChunkCount':21},token)[0]==200
         wait_for(lambda:req(mp)[1]['summaryState']=='ready',40)

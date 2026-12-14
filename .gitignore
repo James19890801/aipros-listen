@@ -17,3 +17,17 @@ dist-*/
 *.db-shm
 *.wav
 *.pcm
+# Credentials and local user data
+.npmrc
+*.local.json
+*.key
+*.pem
+*.p12
+*.pfx
+credentials*.json
+secrets*.json
+recordings/
+*.m4a
+*.webm
+*.mp3
+*.flac

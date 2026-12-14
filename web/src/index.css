@@ -83,7 +83,7 @@ body {
   @keyframes meeting-enter {from {opacity:0;transform:translateY(-4px)}to {opacity:1;transform:translateY(0)}}
 }
 
-/* James 的 AI 耳朵 — full work surface, including inside QwenWork's application tab. */
+/* Meeting workspace */
 .ears-shell {
   --color-ink:#f6f7f9;--color-panel:#fff;--color-panel-2:#eff2f7;--color-edge:#e6eaf0;
   --color-accent:#3045d0;--color-accent-2:#3b4eaf;--color-rec:#c9374c;

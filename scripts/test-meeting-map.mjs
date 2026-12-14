@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+const folder=fs.mkdtempSync(path.join(os.tmpdir(),'lt-test-map-'));
+process.env.TRIBUTARY_DATA_DIR=folder;
+const dir='../server/'+(process.env.TRIBUTARY_TEST_DIST||'dist')+'/lib/';
+const {db}=await import(dir+'db.js');
+const {createAuthToken}=await import(dir+'auth.js');
+const {registerMeetingMap,validateGraph}=await import(dir+'meeting-map.js');
+const routes={};
+let close;
+try{
+ assert.equal(path.dirname(db.name),folder);
+ db.pragma('foreign_keys=OFF');
+ db.exec(`
+ CREATE TABLE local_meetings(id TEXT PRIMARY KEY,user_id TEXT,started INTEGER,stopped INTEGER);
+ CREATE TABLE local_meeting_segments(track_id TEXT,first INTEGER,at INTEGER,text TEXT);
+ CREATE TABLE local_insight_settings(user_id TEXT,prefs TEXT);
+ INSERT INTO local_meetings VALUES ('demo','owner',1,NULL),('else','other',2,NULL);
+ INSERT INTO users VALUES ('owner','a','a','',0),('other','b','b','',0);
+ INSERT INTO tracks(id,recording_id,session_id,participant_id,type,mime_type,created_at) VALUES ('track','demo','','','','',0);
+ INSERT INTO local_insight_settings VALUES('owner','{"enabled":false}');
+ `);
+ const add=i=>db.prepare('INSERT INTO local_meeting_segments VALUES(?,?,?,?)').run('track',i,i*1000,'测试句'+i);
+ for(let i=0;i<9;i++)add(i);
+ const calls=[];
+ const graph={title:'试用',topics:[{name:'计划',at:1000,detail:'先试用',parent:'不存在'}]};
+ assert.throws(()=>validateGraph(JSON.stringify(graph),new Set([0])));
+ assert.equal(validateGraph(JSON.stringify(graph),new Set([1000])).topics[0].parent,'');
+ const many=Array.from({length:8},(_,i)=>({at:i*1000,name:"话题"+i,detail:"材料"+i}));
+ const evidence=new Set(many.map(t=>t.at));
+ const from=topics=>validateGraph(JSON.stringify({title:"试用",topics}),evidence).topics;
+ assert.deepEqual(from(many).map(t=>t.at),[...evidence]);
+ assert.equal(from([...many,{...many[0],at:123456},{bad:true}]).length,8);
+ assert.equal(from([...many,{...many[0],at:7000}])[0].at,7000);
+ assert.throws(()=>from([{...many[1],at:123456}]));
+ const large=Array.from({length:16},(_,i)=>({at:i*1000,name:"主题"+i,detail:"材料",question:i<2?"如何验收？":"",parent:"主题"+(i-1)}));
+ const bounded=validateGraph(JSON.stringify({title:"试用",topics:large}),new Set(large.map(t=>t.at))).topics;
+ assert.equal(bounded.length,12);assert.equal(bounded.at(-1).at,15000);
+ assert.equal(bounded.filter(t=>t.question).length,2);
+ assert.ok(bounded.every(t=>!t.parent||bounded.some(parent=>parent.name===t.parent)));
+ const agent={agents:{map:'m',polish:'p'},localUserId:'owner',
+ async complete(prompt,role){calls.push({role,data:JSON.parse(prompt)});return this.read(role)},
+ read:async role=>JSON.stringify(role==='polish'?{text:'建议4'}:graph)};
+ const bind=(route,fn)=>routes[route.split('/').pop()]=fn;
+ const tick=registerMeetingMap({get:bind,post:bind,addHook:(_,fn)=>close=fn},agent);
+ const owner=createAuthToken('owner'),other=createAuthToken('other');
+ const call=(name,token=owner,id='demo',body={key:'track:4'})=>routes[name](
+  {headers:{authorization:'Bearer '+token},params:{id},body},
+  {code:status=>({send:()=>status})});
+ await tick();assert.equal(calls.length,0);
+ db.exec(`UPDATE local_insight_settings SET prefs='{"enabled":true}'`);
+ await Promise.all([tick(),tick()]);
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].data.lines.length,9);
+ await tick();assert.equal(calls.length,1);
+ const clock=Date.now;
+ let now=clock()+91000;
+ Date.now=()=>now;
+ await tick();assert.equal(calls.length,1);
+ assert.equal(await call('map',other),404);
+ assert.equal(await call('polish',owner,'else'),404);
+ assert.equal(await call('polish',owner,'demo',{key:'track:4',text:'unexpected'}),400);
+ assert.deepEqual(await call('polish'),{source:'测试句4',text:'建议4'});
+ assert.equal(calls[1].data.length,7);
+ assert.deepEqual(calls[1].data.filter(l=>l.target),[{text:'测试句4',target:true}]);
+ assert.equal(db.prepare('SELECT text FROM local_meeting_segments WHERE first=4').get().text,'测试句4');
+ for(let i=9;i<16;i++)add(i);
+ agent.read=async()=>'{bad';
+ await tick();
+ const snapshot=await call('map');
+ assert.equal(calls[2].data.lines.length,7);
+ assert.equal(calls[2].data.previous.title,'试用');
+ assert.equal(snapshot.failed,true);
+ assert.equal(snapshot.graph.title,'试用');
+ agent.read=async()=>JSON.stringify({title:"计划",topics:[...many.slice(0,1).map(t=>({...t,at:1000})),
+ ...many.slice(1).map(t=>({...t,at:t.at+8000}))]});
+ now+=14000;await tick();assert.equal(calls.length,3);
+ now+=1000;await tick();assert.equal(calls.length,4);
+ assert.deepEqual(calls[3].data.lines,calls[2].data.lines);
+ const recovered=await call("map");
+ assert.equal(recovered.failed,false);assert.equal(recovered.graph.topics.length,8);
+ now+=91000;await tick();assert.equal(calls.length,4);
+ for(let i=16;i<23;i++)add(i);
+ agent.read=async()=>JSON.stringify(recovered.graph);
+ await tick();assert.equal((await call("map")).failed,true);
+ assert.equal(db.prepare("select seq from local_topic_maps").get().seq,16);
+ now+=15000;
+ agent.read=async()=>{db.exec("UPDATE local_meetings SET stopped=1 WHERE id='demo'");return JSON.stringify({title:"收尾",topics:[{name:"最后",at:22000,detail:"收尾"}]})};
+ await tick();assert.equal((await call("map")).graph.title,"收尾");
+ Date.now=clock;
+ console.log("PASS eight topics, duplicate/invalid evidence, 15s retry, cursor retention, final in-flight response");
+ console.log('PASS owner scope, disabled, single-flight, incremental updates, evidence, retained graph on failure, 3+1+3, unchanged source');
+}finally{await close?.();db.close();fs.rmSync(folder,{recursive:true,force:true})}

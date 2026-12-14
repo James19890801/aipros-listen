@@ -1,3 +1,4 @@
+import {tr} from "../lib/listening-locale";
 import {useEffect,useRef,useState} from "react";
 import {Button,Card} from "./ui";
 import {openMeetingCapture,type MeetingCapture} from "../lib/recorder/meeting-capture";
@@ -32,10 +33,10 @@ export function MicPreflight({deviceId,onClose}:{deviceId:string;onClose:()=>voi
   go.current=true;discard();setUrl("");setError("");setPhase("busy");setLevel("none");
   let mic:MeetingCapture|undefined, release:(()=>void)|undefined;
   try{
-    if(!navigator.locks)throw Error("请用桌面 Chrome 或 Edge 试录。");
+    if(!navigator.locks)throw Error(tr("请用桌面 Chrome 或 Edge 试录。"));
     release=await new Promise<()=>void>((resolve,reject)=>{
       navigator.locks.request("tributary-microphone",{ifAvailable:true},lock=>{
-        if(!lock){reject(Error("另一场录音正在用麦克风。"));return;}
+        if(!lock){reject(Error(tr("另一场录音正在用麦克风。")));return;}
         return new Promise<void>(done=>resolve(done));
       }).catch(reject);
     });
@@ -56,27 +57,27 @@ export function MicPreflight({deviceId,onClose}:{deviceId:string;onClose:()=>voi
     active.timer=setTimeout(()=>{
       releaseAll();go.current=false;
       if(!mounted.current)return;
-      if(!parts.length){setError("没有采到音频，请检查麦克风权限或输入设备。");setPhase("idle");return;}
+      if(!parts.length){setError(tr("没有采到音频，请检查麦克风权限或输入设备。"));setPhase("idle");return;}
       const next=URL.createObjectURL(wav(parts));urlRef.current=next;
       setUrl(next);setPhase("idle");
     },6000);
   }catch(e){
     if(state.current)releaseAll();else{mic?.close();release?.();}
     go.current=false;
-    if(mounted.current){setError(e instanceof Error?e.message:"未能打开麦克风。");setPhase("idle");}
+    if(mounted.current){setError(e instanceof Error?e.message:tr("未能打开麦克风。"));setPhase("idle");}
   }
  }
  return <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/65 p-4 sm:p-12">
    <Card className="w-full max-w-lg !rounded-2xl !p-6">
-     <section role="dialog" aria-modal="true" aria-label="麦克风试录" className="space-y-4">
-       <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-semibold">麦克风试录</h2><Button type="button" variant="ghost" onClick={onClose}>关闭</Button></div>
-       <p className="text-sm leading-6 text-gray-300">试录 6 秒，先说一句，再放一句网页语音。戴耳机时，网页声音不会从扬声器进麦克风。</p>
-       <p className="text-xs text-gray-400">只在此页临时回放，不上传、不转写、不进入会议记录；关闭即清除。</p>
-       {micLabel&&<p className="text-xs text-gray-400">输入：{micLabel}</p>}
-       {phase!=="idle"&&<p role="status" className="text-sm text-gray-200">{phase==="busy"?"正在打开麦克风…":level==="loud"?"声音可能太响，请降低扬声器音量。":level==="sound"?"检测到声音，正在试录…":level==="quiet"?"暂未检测到有效声音，请说一句。":"正在试录…"}</p>}
+     <section role="dialog" aria-modal="true" aria-label={tr("麦克风试录")} className="space-y-4">
+       <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-semibold">{tr("麦克风试录")}</h2><Button type="button" variant="ghost" onClick={onClose}>{tr("关闭")}</Button></div>
+       <p className="text-sm leading-6 text-gray-300">{tr("试录 6 秒，先说一句，再放一句网页语音。戴耳机时，网页声音不会从扬声器进麦克风。")}</p>
+       <p className="text-xs text-gray-400">{tr("只在此页临时回放，不上传、不转写、不进入会议记录；关闭即清除。")}</p>
+       {micLabel&&<p className="text-xs text-gray-400">{tr("输入：")}{micLabel}</p>}
+       {phase!=="idle"&&<p role="status" className="text-sm text-gray-200">{phase==="busy"?tr("正在打开麦克风…"):level==="loud"?tr("声音可能太响，请降低扬声器音量。"):level==="sound"?tr("检测到声音，正在试录…"):level==="quiet"?tr("暂未检测到有效声音，请说一句。"):tr("正在试录…")}</p>}
        {error&&<p role="alert" className="text-sm text-rec">{error}</p>}
-       {url&&<div className="space-y-2"><p className="text-xs text-gray-300">回放确认自己和外放两句都清楚。</p><audio aria-label="试录回放" controls src={url} className="w-full"/></div>}
-       <Button type="button" disabled={phase!=="idle"} onClick={()=>void start()}>{url?"重新试录":"开始试录 6 秒"}</Button>
+       {url&&<div className="space-y-2"><p className="text-xs text-gray-300">{tr("回放确认自己和外放两句都清楚。")}</p><audio aria-label={tr("试录回放")} controls src={url} className="w-full"/></div>}
+       <Button type="button" disabled={phase!=="idle"} onClick={()=>void start()}>{url?tr("重新试录"):tr("开始试录 6 秒")}</Button>
      </section>
    </Card>
  </div>;

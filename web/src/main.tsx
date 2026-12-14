@@ -1,3 +1,4 @@
+import {readMeeting} from "./lib/meeting-reads";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
@@ -13,23 +14,27 @@ import { JoinPage } from "./pages/JoinPage";
 import { WatchPage } from "./pages/WatchPage";
 import { RecoveryBanner } from "./components/RecoveryBanner";
 import "./index.css";
+import "./pages/listening.css";
+import "./pages/reading.css";
+import "./pages/workspace.css";
+import "./pages/appearance.css";
+import "./pages/meeting-progress.css";
+import "./pages/topic-map.css";
+import {initialTone} from "./lib/listening-display";
+import {tr} from "./lib/listening-locale";
 
 function App() {
-  useEffect(()=>{
-    if(window.location.port==="4122" && window.parent!==window) window.parent.postMessage("james-ears-ready","*");
-  },[]);
   const [user, setUser] = useState<User | null>(null);
   const [loaded, setLoaded] = useState(false);
   const location = useLocation();
   const isGuestRoute =
     location.pathname.startsWith("/join/") || location.pathname.startsWith("/watch/");
 
-  useEffect(() => {
-    api<{ user: User | null }>("/api/auth/me")
-      .then((res) => setUser(res.user))
-      .catch(() => setUser(null))
-      .finally(() => setLoaded(true));
-  }, []);
+  const [unavailable,setUnavailable]=useState(false);
+  const [attempt,retry]=useState(0);
+  useEffect(()=>readMeeting<{user:User|null}>("/api/auth/me",res=>{
+    setUser(res.user);setLoaded(true);setUnavailable(false);
+  },()=>setUnavailable(true)),[attempt]);
 
   const logout = async () => {
     await api("/api/auth/logout", { body: {} });
@@ -37,7 +42,9 @@ function App() {
   };
 
   if (!loaded && !isGuestRoute) {
-    return <div className="p-6 text-sm text-gray-400">Loading…</div>;
+    if(unavailable)return <div role="status" className="lt-offline">{tr("正在重新连接…")}<button onClick={()=>retry(n=>n+1)}>{tr("重新连接")}</button></div>;
+    if(location.pathname!=="/")return <div className="p-6 text-sm text-gray-400">Loading…</div>;
+    return <div className="lt-opening" data-tone={initialTone()} role="status" aria-label={tr("读取会议中…")}><i/><i/><i/></div>;
   }
 
   return (

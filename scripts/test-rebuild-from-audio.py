@@ -67,10 +67,6 @@ with tempfile.TemporaryDirectory(prefix='tributary-rebuild-') as d:
         print('PASS immutable PCM, no cloud ASR call, restart mid-rebuild, old data archived, new transcript and new summary.')
         filepath=Path(d)/'chunks'/tid/'1.bin'
         filepath.write_bytes(b'\x00'+samples[1][1:])
-        # Disable the sealed fallback for this negative fixture. A valid
-        # archive deliberately heals corruption of the loose copy.
-        with sqlite3.connect(Path(d)/'tributary.db') as check:
-            check.execute("UPDATE local_audio_archives SET status='failed' WHERE meeting_id=?",(mid,))
         assert req(mp+'/rebuild','POST',{})[0]==200
         wait_for(lambda:req(mp)[1].get('rebuild',{}).get('status')=='failed',15)
         failed=req(mp)[1]

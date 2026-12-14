@@ -1,3 +1,4 @@
+import {tr} from "../lib/listening-locale";
 import {type Ref} from "react";
 import Markdown, {defaultUrlTransform} from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -26,7 +27,7 @@ export async function copyMeetingText(text:string){
 }
 
 export async function copyMeetingSummary(element:HTMLElement,value:string,raw:boolean){
- if(raw){await copyMeetingText(value);return "已复制 Markdown";}
+ if(raw){await copyMeetingText(value);return tr("已复制 Markdown");}
  const plain=element.innerText;
  if(navigator.clipboard?.write&&typeof ClipboardItem!=="undefined"){
    try {
@@ -34,14 +35,14 @@ export async function copyMeetingSummary(element:HTMLElement,value:string,raw:bo
        "text/html":new Blob([asRichHtml(element)],{type:"text/html"}),
        "text/plain":new Blob([plain],{type:"text/plain"}),
      })]);
-     return "已复制全文";
+     return tr("已复制全文");
    }catch{/* Fall back to plain text when the host rejects rich clipboard writes. */}
  }
- await copyMeetingText(plain);return "已复制全文（纯文本）";
+ await copyMeetingText(plain);return tr("已复制全文（纯文本）");
 }
 
 export function MeetingSummary({value,paper}:{value:string;paper?:Ref<HTMLDivElement>}){
- return <div className="meeting-summary-doc ears-paper" ref={paper} aria-label="会后总结正文">
+ return <div className="meeting-summary-doc ears-paper" ref={paper} aria-label={tr("会后总结正文")}>
      <Markdown skipHtml remarkPlugins={[remarkGfm]}
        disallowedElements={["img"]} urlTransform={defaultUrlTransform}
        components={{

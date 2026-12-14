@@ -56,8 +56,8 @@ with tempfile.TemporaryDirectory(prefix='tributary-priority-') as d:
         for i in range(8):put(live,i,22)
         FakeLocal.release.set()
         wait_for(lambda:len(FakeLocal.calls)>=4,8)
-        assert FakeLocal.calls[:4]==[(11,False),(22,True),(22,True),(22,False)],FakeLocal.calls[:4]
+        assert FakeLocal.calls[:4]==[(11,True),(22,True),(22,True),(22,True)],FakeLocal.calls[:4]
         assert req(live[0])[1]['partial']
-        print('PASS latest live PCM was served before older backlog; fast mode applies only while behind.')
+        print('PASS latest live PCM was served before older backlog; fast draft stays enabled until archive final pass.')
     finally:
         FakeLocal.release.set();p.terminate();p.wait(timeout=10)

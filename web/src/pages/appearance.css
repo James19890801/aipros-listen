@@ -1,0 +1,165 @@
+/* Text metrics and colors for the meeting surface, including native dialogs. */
+.lt-opening {height:100dvh;display:flex;justify-content:center;align-items:center;gap:4px;background:#f3f5fa;color:#5952d5}
+.lt-opening[data-tone=night] {background:#14161d;color:#aaa7ff}
+.lt-opening i {display:block;width:4px;height:12px;border-radius:6px;background:currentColor}
+.lt-opening i:nth-child(2){height:25px;animation-delay:.14s}
+.lt-opening i:nth-child(3){height:17px;animation-delay:.28s}
+@media(prefers-reduced-motion:no-preference){
+ @keyframes lt-opening {50%{transform:scaleY(.55);opacity:.6}}
+ .lt-opening i {animation:lt-opening 1.25s ease-in-out infinite}
+}
+.ears-fixed[data-tone] {
+ --heading:#171e31;--ink:#30394c;--secondary:#566176;--quiet:#5e697e;
+ --accent:#4b44ce;--muted:var(--quiet);--border:#e5e8f0;--wash:#eeefff;
+ --surface:#fff;--subtle:#f5f6fa;--selected:#3532a1;
+ --body-size:16px;--leading:1.88;--callout:18px;
+ --ui-font:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
+ --digits:"SF Mono",ui-monospace,Menlo,monospace;
+ font-family:var(--ui-font);font-weight:400;font-optical-sizing:auto;
+ -webkit-font-smoothing:antialiased;color:var(--heading);
+}
+.ears-fixed[lang=en] {--leading:1.72}
+.ears-fixed[data-scale=small] {--body-size:14px;--leading:1.76;--callout:16px}
+.ears-fixed[data-scale=large] {--body-size:19px;--leading:1.84;--callout:21px}
+.ears-fixed .meeting-menu-panel .lt-option {display:grid;grid-template-columns:1fr repeat(3,32px);align-items:center;gap:4px;padding:2px 4px;margin:1px 5px 5px;font-size:13px;color:var(--secondary)}
+.ears-fixed .meeting-menu-panel .lt-option:last-of-type {border-bottom:1px solid var(--border);padding-bottom:9px}
+.ears-fixed .meeting-menu-panel .lt-option button {display:grid;place-items:center;padding:0;margin:0;width:32px;min-width:0;height:30px;min-height:30px;line-height:1;border:none;border-radius:8px;color:var(--secondary);font-weight:500}
+.ears-fixed .meeting-menu-panel .lt-option button:nth-of-type(1) {font-size:12px}
+.ears-fixed .meeting-menu-panel .lt-option button:nth-of-type(2) {font-size:15px}
+.ears-fixed .meeting-menu-panel .lt-option button:nth-of-type(3) {font-size:18px}
+.ears-fixed .meeting-menu-panel .lt-option button svg {width:17px;height:17px}
+.ears-fixed .meeting-menu-panel .lt-option button[aria-pressed=true] {color:var(--accent);background:var(--wash)}
+.ears-fixed[data-tone] .ears-meeting-title {font-weight:650;color:var(--heading)}
+.ears-fixed[lang="zh-CN"] .ears-meeting-title button {letter-spacing:0}
+.ears-fixed .ears-title-row .meeting-eyebrow,.ears-fixed .ears-history-item:not(.selected) time,
+.ears-fixed .ears-history-item:not(.selected) .lt-abstract,.ears-fixed .ears-substatus,
+.ears-fixed .lt-desk .ears-transcript [data-line-at] :is(.ears-time,.lt-replay),.ears-fixed .lt-desk .lt-partial time,
+.ears-fixed .lt-index button:not(:first-child) time,.ears-fixed .lt-assistant form span {color:var(--quiet)}
+.ears-fixed .ears-history-item:not(.selected) strong {color:var(--ink);font-weight:550}
+.ears-fixed .ears-history-item.selected strong {color:var(--selected);font-weight:600}
+.ears-fixed .ears-history-item.selected :is(time,.lt-abstract) {color:var(--secondary)}
+.ears-fixed .ears-history-item time {font-variant-numeric:tabular-nums}
+.ears-fixed .ears-history-item .lt-abstract {font-size:12px;line-height:1.62}
+.ears-fixed .ears-search input::placeholder {color:var(--quiet);opacity:1}
+.ears-fixed .ears-tabs button:not([aria-selected=true]),.ears-fixed .lt-index button:not(:first-child) span {color:var(--secondary)}
+.ears-fixed .ears-tabs button:hover,.ears-fixed .lt-index button:not(:first-child):hover span {color:var(--accent)}
+.ears-fixed[data-tone] .lt-desk .ears-pane-inner .meeting-summary-doc,
+.ears-fixed[data-tone] .lt-desk :is(.ears-transcript,.lt-chapters,.lt-clean) p {
+ font-size:var(--body-size);line-height:var(--leading);color:var(--ink);letter-spacing:.006em;overflow-wrap:anywhere;
+}
+.ears-fixed[data-tone] .lt-desk .ears-pane-inner .meeting-summary-doc :is(h1,h2,h3,h4,h5,h6,strong),
+.ears-fixed[data-tone] .lt-desk :is(.lt-chapters,.lt-clean) h3,.ears-fixed[data-tone] .lt-index button:first-child {color:var(--heading)}
+.ears-fixed[data-tone] .lt-desk [data-view=overview] .meeting-summary-doc>p:first-child {font-size:var(--callout);line-height:1.77;font-weight:500;color:var(--heading);letter-spacing:0}
+.ears-fixed[data-tone] .lt-desk .ears-pane-inner .meeting-summary-doc strong {font-weight:600}
+.ears-fixed[data-tone] .lt-desk .ears-transcript .lt-partial p {color:var(--secondary)}
+.ears-fixed[data-tone] .lt-desk [data-playing=true] p {color:var(--selected)}
+.ears-fixed .lt-desk :is(.lt-clean,.lt-chapters) h3 {font-size:calc(var(--body-size) + 2px)}
+.ears-fixed .lt-desk .lt-conversation .meeting-summary-doc,.ears-fixed .lt-conversation .lt-mine {font-size:clamp(14px,calc(var(--body-size) - 1px),18px);line-height:1.75}
+.ears-fixed .lt-desk .ears-transcript [data-line-at] :is(.ears-time,.lt-replay),
+.ears-fixed .lt-desk .lt-index time,.ears-fixed .lt-desk .lt-chapters button,.ears-fixed .lt-desk .lt-clean button,
+.ears-fixed .lt-clock {font-family:var(--digits);font-variant-numeric:tabular-nums}
+.ears-fixed .lt-desk .lt-index time {letter-spacing:0}
+.ears-fixed .lt-action:focus-visible,.ears-fixed .ears-history-item:focus-visible {outline-color:var(--accent)}
+.ears-fixed .lt-config footer button:last-child,.ears-fixed .lt-assistant form button:not(:disabled) {background:#514ad7;color:white}
+@container (max-width:470px){
+ .ears-fixed[data-scale=normal] .lt-desk .ears-pane-inner .meeting-summary-doc,.ears-fixed[data-scale=normal] .lt-desk :is(.ears-transcript,.lt-chapters,.lt-clean) p {font-size:15px}
+ .ears-fixed[data-scale=normal] .lt-desk [data-view=overview] .meeting-summary-doc>p:first-child {font-size:17px}
+}
+.ears-fixed[data-tone=night] {
+ color-scheme:dark;--heading:#f1f3fa;--ink:#d6dcea;--secondary:#b5bfd4;--quiet:#a0abc1;
+ --accent:#b4b0ff;--wash:#333459;--border:#353b4b;--surface:#1d212c;--subtle:#252a37;--selected:#cfceff;
+ --color-ink:#171a23;--color-panel:var(--surface);--color-panel-2:var(--subtle);--color-edge:var(--border);
+ --color-gray-100:var(--heading);--color-gray-200:var(--ink);--color-gray-300:var(--secondary);
+ --color-gray-400:var(--quiet);--color-gray-500:var(--quiet);--color-rec:#ff8798;--color-accent-2:var(--accent);
+ --paper:0 0 0 1px #ffffff0d,0 6px 28px #05061130;
+ --pop:0 0 0 1px #ffffff14,0 20px 46px #04070f75;
+ background:linear-gradient(135deg,#151824,#11141b 66%,#121620);color:var(--heading);
+}
+.ears-fixed[data-tone=night] :is(.ears-current,.ears-doc-head,.lt-assistant,.lt-assistant header,.lt-config,.lt-config footer,.meeting-menu-panel,.ears-more-menu,.meeting-card,.lt-mini,.lt-suggestions button,.lt-feed-item,.lt-assistant form,.lt-follow,.lt-find input){
+ background:var(--surface);border-color:var(--border);color:var(--ink);
+}
+.ears-fixed[data-tone=night] .lt-desk :is(.lt-assistant,.ears-current) {background:var(--surface)}
+.ears-fixed[data-tone=night] :is(.lt-assistant .lt-conversation,.lt-playbar,.lt-templates textarea,.lt-find,.ears-audio-open,.lt-advanced,.lt-levels,.ears-search,.meeting-summary-doc code,.meeting-summary-doc pre) {background:var(--subtle);color:var(--ink);border-color:var(--border)}
+.ears-fixed[data-tone=night] :is(.ears-doc-head,.ears-bar,.lt-index,.lt-mark-item,.lt-chapters article,.lt-switchline,.lt-language,.meeting-summary-doc th,.meeting-summary-doc td) {border-color:var(--border)}
+.ears-fixed[data-tone=night] :is(.lt-action,.lt-gear,.ears-search kbd,.lt-language,.lt-assistant header button,.lt-dismiss,.lt-config header button,.lt-ticker-copy time,.lt-config fieldset button,.lt-assistant form textarea,.ears-history-note,.lt-wait,.lt-back,.lt-connecting,.lt-find span,.lt-ticker-copy>span,.lt-playbar a,.lt-assistant .lt-conversation .meeting-summary-doc) {color:var(--secondary)}
+.ears-fixed[data-tone=night] :is(.lt-suggestions h3,.lt-conversation .meeting-summary-doc strong,.lt-conversation .meeting-summary-doc h2,.lt-conversation .meeting-summary-doc h3,.lt-config h2,.meeting-menu-panel button:not([aria-pressed]),.ears-more-menu button,.ears-search input) {color:var(--ink)}
+.ears-fixed[data-tone=night] :is(.lt-tab,.lt-mark-now,.lt-source,.lt-back,.lt-progress,.lt-mine,.lt-clean button,.lt-chapters button,.lt-language button[aria-pressed=true],.lt-assistant header button[aria-pressed=true],.lt-config fieldset button[aria-pressed=true],.lt-action[aria-pressed=true],.lt-ai[aria-expanded=false],details[open] .lt-gear) {color:var(--accent);background:var(--wash)}
+.ears-fixed[data-tone=night] :is(.lt-assistant form,.lt-feed-item,.lt-suggestions button,.lt-option,.lt-language,.meeting-menu-panel>button:last-child,.lt-config fieldset button,.lt-config footer button) {border-color:var(--border)}
+.ears-fixed[data-tone=night] .ears-history-item.selected {background:#2b3045;box-shadow:0 0 0 1px #aeb0ff18}
+.ears-fixed[data-tone=night] :is(.ears-history-item:not(.selected):hover,.lt-action:hover:not(:disabled),.lt-suggestions button:hover,.lt-assistant header button:hover,.lt-language button:hover,.lt-index button:hover,.meeting-menu-panel button:hover,.ears-more-menu button:is(:hover,:focus-visible),.lt-config fieldset button:hover,.lt-config header button:hover,.lt-dismiss:hover) {background:#34394d;color:var(--accent)}
+.ears-fixed[data-tone=night] .lt-action.lt-ai[aria-expanded=true],.ears-fixed[data-tone=night] .lt-config [role=switch][aria-checked=true] {background:#6458df;color:white}
+.ears-fixed[data-tone=night] .lt-desk [data-cue]:is([data-playing=true],.lt-located) {background:var(--wash);box-shadow:0 0 0 4px var(--wash)}
+.ears-fixed[data-tone=night] .lt-desk [data-cue]:is([data-marked=true],[data-match=true]):not([data-playing=true]) {background:#413525}
+.ears-fixed[data-tone=night] .lt-desk mark {background:#eac169;color:#21190a}
+.ears-fixed[data-tone=night] .lt-playbar audio {color-scheme:dark}
+.ears-fixed[data-tone=night] .lt-playbar audio::-webkit-media-controls-panel {background:var(--subtle)}
+.ears-fixed[data-tone=night] .lt-desk .lt-float {background:linear-gradient(118deg,#302f4cee,#222636ef);box-shadow:var(--pop);border-color:#484969}
+.ears-fixed[data-tone=night] :is(.lt-ticker-copy strong,.lt-expand,.meeting-summary-doc a,.lt-clean button:hover,.lt-chapters button:hover,.meeting-link,.ears-quiet) {color:var(--accent)}
+.ears-fixed[data-tone=night] .lt-stop {background:#472534;color:#ffabba}
+.ears-fixed[data-tone=night] .lt-stop i {background:#ff7289}
+.ears-fixed[data-tone=night] .lt-levels .is-on {color:#73d8b7}
+.ears-fixed[data-tone=night] .lt-levels .is-warn {color:#ffca7d}
+.ears-fixed[data-tone=night] :is(.lt-audio-warning,.lt-offline,.lt-limited,.lt-raw) {background:#3d3020;color:#ffcb88}
+.ears-fixed[data-tone=night] .lt-assistant form button:disabled {background:#363d4d;color:#bac3d5}
+.ears-fixed[data-tone=night] .lt-assistant form:focus-within {border-color:#9c98ff}
+.ears-fixed[data-tone=night] :is(.lt-assistant form textarea,.lt-config input)::placeholder {color:var(--quiet)}
+.ears-fixed[data-tone=night] .ears-pane-scroll ::selection {background:#514d89;color:white}
+.ears-fixed[data-tone=night] .lt-mine {color:#eeedff}
+@media(max-width:760px){
+ .ears-fixed[data-tone=night] .ears-history-rail {background:#171b26}
+}
+
+
+.ears-fixed[data-scale=large] .ears-doc-head .ears-meeting-title {font-size:clamp(24px,3.6cqw,32px)}
+.ears-fixed[data-scale=large] .ears-doc-head .ears-tabs button {font-size:14px}
+.ears-fixed[data-scale=large] .lt-index button:not(:first-child) {font-size:16px}
+.ears-fixed[data-scale=large] .lt-index button:first-child,.ears-fixed[data-scale=large] .lt-assistant .lt-suggestions h3 {font-size:18px}
+.ears-fixed[data-scale=large] .lt-assistant :is(.lt-suggestions button,.lt-feed-item,textarea) {font-size:16px}
+.ears-fixed[data-tone] .lt-assistant header button {font-size:14px}
+.ears-fixed[data-tone] .lt-assistant header button:last-child {font-size:20px}
+.ears-fixed[data-tone] .lt-desk .lt-chapters article:not([data-playing]) {border-radius:0}
+.ears-fixed[data-tone] .lt-desk .lt-chapters article {align-items:baseline}
+.ears-fixed[data-tone] .lt-desk .lt-clean section>div {align-items:baseline}
+.ears-fixed[data-tone] .lt-desk .ears-transcript [data-line-at] .lt-replay:hover {color:var(--accent);background:var(--wash)}
+.ears-fixed[data-tone] .lt-desk .lt-index time {font-size:12px}
+.ears-fixed[data-tone=night] .lt-desk .lt-back {background:var(--subtle);color:var(--accent)}
+.ears-fixed[data-tone=night] .lt-config .lt-mark-item .lt-action {color:var(--quiet)}
+.ears-fixed[data-tone=night] .lt-desk .lt-source:hover {color:var(--heading)}
+.ears-fixed[data-tone=night] .lt-desk .meeting-summary-doc blockquote {color:var(--secondary);border-color:var(--accent)}
+.ears-fixed[data-tone=night] .lt-suggestions .lt-gem svg {color:white}
+.ears-fixed[data-tone=night] .lt-config .lt-switchline [role=switch][aria-checked=false] {background:#535b72}
+.ears-fixed[data-tone=night] .lt-config [role=switch][aria-checked=true] {background:#776eef}
+.ears-fixed[data-tone=night] .lt-assistant .lt-suggestions button:hover {color:var(--heading)}
+.ears-fixed[data-tone=night] .lt-desk .lt-level-tip {border:1px solid var(--border)}
+.ears-fixed[data-tone=night] :is(.lt-assistant form,.lt-find,.lt-bookmarks) {color:var(--ink)}
+.ears-fixed[data-tone=night] :is(.lt-config,.meeting-menu-panel,.ears-more-menu) {background:#252a37}
+.ears-fixed[data-tone=night] :is(.lt-config footer,.lt-config header) {background:#252a37}
+.ears-fixed .lt-desk .lt-index button:not(:first-child):hover span {color:var(--accent)}
+.ears-fixed .lt-desk .lt-index button:not(:first-child):hover {background:var(--subtle)}
+.ears-fixed .lt-saved.filled {color:#ad630b}
+.ears-fixed[data-live=true] .ears-pane-inner {padding-bottom:54px}
+.ears-fixed[data-live=true] .lt-desk .ears-transcript {padding-top:0}
+@container(max-width:485px){
+ .ears-fixed[data-scale=large] .ears-doc-head .ears-tabs button {font-size:12px}
+ .ears-fixed[data-scale=large] .lt-desk [data-view=overview] .meeting-summary-doc>p:first-child {font-size:20px}
+}
+@media(max-height:520px){
+ .ears-fixed[data-scale=large] .ears-doc-head .ears-meeting-title {font-size:21px}
+ .ears-fixed[data-scale=large] .lt-desk [data-view=overview] .meeting-summary-doc>p:first-child {font-size:19px}
+}
+
+.lt-agenda {margin-top:14px;padding:12px 14px;background:var(--subtle);border-radius:14px}
+.lt-agenda button,.lt-agenda li {display:flex;width:100%;align-items:center;gap:10px;text-align:left}
+.lt-agenda button {font-size:13px;min-height:28px}
+.lt-agenda button span {margin-left:auto}
+.lt-agenda button i {font:16px var(--ui-font);color:var(--accent)}
+.lt-agenda button[aria-expanded=true] i {transform:rotate(180deg)}
+.lt-agenda ol {max-height:min(230px,31dvh);overflow:auto;overscroll-behavior:contain}
+.lt-agenda li {border-top:1px solid var(--border);margin-top:7px;padding:9px 0 2px;align-items:baseline}
+.lt-agenda li div {display:grid;min-width:0;gap:3px}
+.lt-agenda b {font-weight:550;font-size:14px;overflow-wrap:anywhere}
+.lt-agenda p,.lt-agenda span,.lt-agenda time {font-size:12px;color:var(--secondary);font-variant-numeric:tabular-nums}
+.lt-agenda time {min-width:60px;flex:none}
+.lt-agenda li[data-current=true] time {color:var(--accent);font-weight:600}
+.lt-agenda p {margin-top:9px}
+.lt-config .lt-switchline>span {white-space:nowrap;color:var(--secondary);font-size:12px}

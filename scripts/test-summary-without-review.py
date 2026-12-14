@@ -6,7 +6,7 @@ exec(base_test.read_text().split('with tempfile.TemporaryDirectory')[0], globals
 class Disagree(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get('Content-Length', '0')))
-        finish = 'finish=1' in self.path
+        finish = self.path.endswith('finish=1')
         raw = json.dumps({
             'text': '编号甲：确认发布；小林跟进。', 'final': finish,
             'draft': '编号乙：确认发布；小林跟进。',
@@ -23,7 +23,7 @@ threading.Thread(target=fake_asr.serve_forever,daemon=True).start()
 with tempfile.TemporaryDirectory(prefix='tributary-no-user-review-') as d:
     env=dict(os.environ, PORT=str(port), TRIBUTARY_DATA_DIR=d, NODE_ENV='production',
              ICE_SERVERS='[]', LOG_LEVEL='warn', TRIBUTARY_LOCAL_ASR_PORT=str(fake_asr.server_port))
-    p=subprocess.Popen([os.environ.get('TRIBUTARY_NODE','node'),'server/dist/index.js'],cwd=ROOT,env=env)
+    p=subprocess.Popen([os.environ.get('TRIBUTARY_NODE','node'),os.environ.get('TRIBUTARY_TEST_NODE','server/dist/index.js')],cwd=ROOT,env=env)
     try:
         wait_for(lambda: req('/api/health')[0]==200,30)
         assert req('/api/auth/local','POST',{'name':'虚构测试','phone':'13800000000'})[0]==200
