@@ -129,9 +129,9 @@ html.lt-dragging,html.lt-dragging * {user-select:none!important;cursor:col-resiz
 @media(prefers-reduced-motion:no-preference){
  .lt-split::before {transition:height .16s ease,opacity .16s ease,background .16s ease}
 }
-.lt-follow {flex:1;min-height:0;overflow:auto;padding:8px 18px;line-height:1.65;overflow-wrap:anywhere}
-.lt-follow [role=status] {display:flex;justify-content:space-between;flex-wrap:wrap;color:var(--secondary);font-size:12px}
-.lt-follow details {padding:12px 0;border-bottom:1px solid var(--subtle)}
-.lt-follow summary {font-size:14px;font-weight:600;color:var(--heading);cursor:pointer}
-.lt-follow small {color:var(--accent)}
-.lt-follow details p,.lt-follow .lt-source {font-size:13px;white-space:normal;text-align:left}
+.lt-follow-list {flex:1;min-height:0;overflow:auto;padding:8px 18px;line-height:1.65;overflow-wrap:anywhere}
+.lt-follow-list [role=status] {display:flex;justify-content:space-between;flex-wrap:wrap;color:var(--secondary);font-size:12px}
+.lt-follow-list details {padding:12px 0;border-bottom:1px solid var(--subtle)}
+.lt-follow-list summary {font-size:14px;font-weight:600;color:var(--heading);cursor:pointer}
+.lt-follow-list small {color:var(--accent)}
+.lt-follow-list details p,.lt-follow-list .lt-source {font-size:13px;white-space:normal;text-align:left}

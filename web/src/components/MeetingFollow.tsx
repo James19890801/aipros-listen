@@ -22,7 +22,7 @@ export function MeetingFollow({base,jump,live}:{base:string;jump:(at:number)=>vo
    void read();return ()=>{done=true;clearTimeout(timer)};
  },[base,live]);
  const status=offline?tr("读取失败，稍后重试"):!list?tr("正在检查行动项"):!list.enabled?tr("行动提取未开启"):list.earlier?tr("本场早于启用时间"):list.retrying?tr("提取失败，稍后自动重试"):list.pending?tr("正在检查行动项"):!list.items.length?tr("尚未发现明确行动"):tr("仅本机保存");
- return <section className="lt-follow" aria-label={tr("跟进")}>
+ return <section className="lt-follow-list" aria-label={tr("跟进")}>
    <p role="status">{status} {list?.audit&&<span>{tr("已核对至")} {stamp(list.audit.through_ms)}</span>}</p>
    {list?.items.map(i=><details key={i.id}>
      <summary>{i.title} {i.state==="unclear"&&<small>{tr("待核实")}</small>}</summary>

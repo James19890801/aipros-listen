@@ -97,6 +97,8 @@ pnpm start
 
 开启行动提取后，从该时刻起新建的会议会将新增原话和相邻上下文发给配置的助手，独立于实时洞察开关，可能产生额外模型费用。右侧「跟进」列出有原话依据的分工，点开可回到原文。口语指代不清的条目标记为待核实。行动清单只保存在本机，不向任务平台建单或发通知。
 
+扩展任务平台时可复用 [跟进策略](server/src/lib/follow-policy.ts)。`narrowCandidates` 先向筛选函数传递编号、名称和类型，只对入选项提供摘要，缺少摘要时回退到描述。调用方再按需查询事项记录和评论时间线，核对是否为同一轮交付。`ownerMention` 以已认证的本人身份构造人员提及，`verifiedOwnerMention` 检查平台回执中是否只提及了本人。仅在正文写入 @ 字符无法通过校验。上述函数不访问网络，开源版未绑定外部协作平台。
+
 启用后，绑定账号使用助手生成纪要。转写服务单独配置。实时洞察默认开启，有新发言时约每分钟分析一次，脉络约每 90 秒更新一次，可在洞察设置中一并关闭。转写片段、上一轮话题图、问答上下文及选中句前后各最多三句会按功能发送给配置的模型。长会分段处理，单场可能产生多次计费请求。录音和上传前请先征得参会者同意。
 
 **数据边界：** 录音档案、转写和纪要保存在你本机。启用云 ASR 后，音频会发给你配置的转写服务；启用云端纪要后，转写文本和模板会发给你配置的纪要服务。不要提交真实录音、会议数据库或 API Key。只想本地转写的用户，可参考 `scripts/local-sherpa-asr.py --help` 自备模型；仓库不附带模型权重。此仓库提供独立 Web 版和本地服务。
@@ -120,6 +122,7 @@ python3 scripts/test-rebuild-from-audio.py
 python3 scripts/test-archive-final-pass.py
 python3 scripts/test-managed-summary-recovery.py
 node scripts/test-upload-retry.cjs
+node scripts/test-follow-policy.mjs
 for task in context insights map editions follow; do node "scripts/test-meeting-$task.mjs"; done
 python3 scripts/test-editorial-meeting.py
 python3 scripts/test-assistant-http.py
