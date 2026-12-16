@@ -16,6 +16,7 @@ import {BAILIAN_STREAM_MODEL,bailianStreamURL,BailianSpeechStream} from "../lib/
 import {AssistantError, loadAssistant} from "../lib/meeting-assistant.js";
 import {buildEdition,type Edition,type DocumentRole} from "../lib/meeting-editions.js";
 import {registerMeetingMap} from "../lib/meeting-map.js";
+import {registerFollow} from "../lib/meeting-follow.js";
 import {registerInsights} from "../lib/meeting-insights.js";
 const assistant = loadAssistant();
 type SummaryStyle="legacy"|"editorial";
@@ -686,7 +687,7 @@ async function oneSummary() {
 }
 const settingsSchema=z.object({asrMode:z.enum(["local","cloud"]).optional(),asrKind:z.enum(["multipart","bailian-audio","bailian-stream"]).optional(),summaryKind:z.enum(["chat","bailian-app","bailian-managed"]).optional(),asrUrl:z.string().max(1600).optional(),asrModel:z.string().max(200).optional(),asrKey:z.string().max(4000).optional(),language:z.string().max(30).optional(),summaryUrl:z.string().max(1600).optional(),summaryModel:z.string().max(200).optional(),summaryKey:z.string().max(4000).optional(),template:z.string().trim().min(1).max(8000).optional()});
 export function registerLocalMeetingRoutes(app: FastifyInstance) {
- if(assistant){registerInsights(app,assistant);registerMeetingMap(app,assistant);}
+ if(assistant){registerInsights(app,assistant);registerMeetingMap(app,assistant);registerFollow(app,assistant);}
  const asrTimer=setInterval(()=>{void oneAsr().catch(e=>app.log.error(String(e)));},850);
  const summaryTimer=setInterval(()=>{void oneSummary().catch(e=>app.log.error(String(e)));},1200);
  const archiveTimer=setInterval(()=>{void sealNextRecording().then(queueArchivedFinalPass).catch(()=>undefined);},1700);

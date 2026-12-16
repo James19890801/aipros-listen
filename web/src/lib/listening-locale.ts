@@ -2,6 +2,16 @@ import {useSyncExternalStore} from "react";
 
 // Only interface copy is localized. Meeting text, templates and user input stay intact.
 const english = {
+  "跟进":"Tasks",
+  "仅本机保存":"Saved locally",
+  "行动提取未开启":"Action extraction is off",
+  "本场早于启用时间":"This meeting predates activation",
+  "提取失败，稍后自动重试":"Extraction failed. Retrying soon.",
+  "正在检查行动项":"Checking for actions",
+  "尚未发现明确行动":"No confirmed actions yet",
+  "待核实":"Needs review",
+  "读取失败，稍后重试":"Could not load. Retrying soon.",
+  "已核对至":"Checked through",
   "洞察、问答与总结使用部署者配置的模型":"Insights, chat and notes use the configured model.",
   "正在重新连接…":"Reconnecting…",
   "未能读取问答。":"Could not load the conversation.",

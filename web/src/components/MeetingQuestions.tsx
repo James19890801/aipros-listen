@@ -1,3 +1,4 @@
+import {MeetingFollow} from "./MeetingFollow";
 import {readMeeting} from "../lib/meeting-reads";
 import {TopicMap,type Chapters,type MapResponse} from "./TopicMap";
 import {Glyph} from "./ListeningControls";
@@ -77,9 +78,9 @@ export function MeetingQuestions({map,chapters,quote,drafts,id,live,hasText,pref
   const [draft,setDraft]=useState(()=>drafts.get(id)??"");
   useEffect(()=>{if(draft)drafts.set(id,draft);else drafts.delete(id);},[draft,drafts,id]);
   const [error,setError]=useState("");
-  const [section,setSection]=useState<"qa"|"feed"|"map">(()=>{
+  const [section,setSection]=useState<"qa"|"feed"|"map"|"follow">(()=>{
     try{const [last,tab]=JSON.parse(localStorage.getItem("lingting.lastRail")||"[]");
-      if(last===id&&["qa","feed","map"].includes(tab))return tab;}catch{}
+      if(last===id&&["qa","feed","map","follow"].includes(tab))return tab;}catch{}
     return "qa";
   });
   useEffect(()=>{if(open)try{localStorage.setItem("lingting.lastRail",JSON.stringify([id,section]))}catch{}},[section,id,open]);
@@ -181,6 +182,7 @@ export function MeetingQuestions({map,chapters,quote,drafts,id,live,hasText,pref
         <header><div className="lt-sections"><button aria-pressed={section==="qa"} onClick={()=>setSection("qa")}>{tr("问本场")}</button>
           <button aria-pressed={section==="feed"} onClick={()=>setSection("feed")}>{tr("洞察")}</button>
           <button aria-pressed={section==="map"} className="lm-tab" data-hint={tr("会议脉络")} onClick={()=>setSection("map")}>{tr("脉络")}{openQuestions>0&&section!=="map"&&<b aria-label={tr("待澄清")+" "+openQuestions}/>}</button>
+          <button aria-pressed={section==="follow"} onClick={()=>setSection("follow")}>{tr("跟进")}</button>
         </div>
           <button aria-label={tr("关闭问答")} data-hint={tr("关闭问答")} onClick={()=>toggle(false)}>×</button></header>
         {section==="qa"?<>
@@ -204,7 +206,7 @@ export function MeetingQuestions({map,chapters,quote,drafts,id,live,hasText,pref
               onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();void ask(draft,true);}}}/>
             <div><span>{draft.length>2000?tr("问题过长，请精简后发送。"):hasText?tr("仅根据本场已转写内容回答"):live?tr("等待第一句原文后即可提问"):tr("转写暂不可用")}</span>{hasText&&!draft&&<kbd aria-hidden="true">⌘ /</kbd>}<button aria-label={tr("发送问题")} data-hint={tr("发送问题 ↵")} disabled={!hasText||busy||!draft.trim()||draft.length>2000}>↑</button></div>
           </form>
-        </>:section==="map"?<TopicMap choice={choice} choose={choose} data={map} chapters={chapters} feed={feed.items} live={live} enabled={prefs.enabled} busy={busy||!hasText} jump={jump} ask={q=>void ask(q)}/>:<div key="feed" className="lt-conversation">
+        </>:section==="follow"?<MeetingFollow key={base} base={base} live={live} jump={jump}/>:section==="map"?<TopicMap choice={choice} choose={choose} data={map} chapters={chapters} feed={feed.items} live={live} enabled={prefs.enabled} busy={busy||!hasText} jump={jump} ask={q=>void ask(q)}/>:<div key="feed" className="lt-conversation">
           {feed.pending&&<p className="lt-wait">{tr("正在整理新洞察…")}</p>}
           {live&&feed.failed&&<p>{tr("暂时无法生成洞察，稍后自动重试。")}</p>}
           {!feed.items.length&&<p className="lt-wait">{live?(prefs.enabled?tr("有新的讨论进展时，洞察会出现在这里。"):tr("可在设置中开启实时洞察。")):tr("本场没有保存的洞察。")}</p>}

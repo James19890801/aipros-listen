@@ -89,6 +89,9 @@ pnpm start
 | `LISTEN_ASSISTANT_MODEL` | 该服务支持的文本模型名，需要支持按提示输出 JSON |
 | `LISTEN_ASSISTANT_KEY` | 可选。模型服务要求认证时提供，只供服务端使用 |
 | `LISTEN_ASSISTANT_HISTORY` | 默认关闭。设为 `1` 可用至多两场相关旧会议的标题、时间和短摘要辅助总结，匹配术语还可能用于流式转写 |
+| `LISTEN_ASSISTANT_FOLLOW_FROM` | 可选。填写启用时刻的 Unix 毫秒数，可用 `node -p Date.now()` 获取。留空或 0 关闭行动提取。 |
+
+开启行动提取后，从该时刻起新建的会议会将新增原话和相邻上下文发给配置的助手，独立于实时洞察开关，可能产生额外模型费用。右侧「跟进」列出有原话依据的分工，点开可回到原文。口语指代不清的条目标记为待核实。行动清单只保存在本机，不向任务平台建单或发通知。
 
 启用后，绑定账号使用助手生成纪要。转写服务单独配置。实时洞察默认开启，有新发言时约每分钟分析一次，脉络约每 90 秒更新一次，可在洞察设置中一并关闭。转写片段、上一轮话题图、问答上下文及选中句前后各最多三句会按功能发送给配置的模型。长会分段处理，单场可能产生多次计费请求。录音和上传前请先征得参会者同意。
 
@@ -113,7 +116,7 @@ python3 scripts/test-rebuild-from-audio.py
 python3 scripts/test-archive-final-pass.py
 python3 scripts/test-managed-summary-recovery.py
 node scripts/test-upload-retry.cjs
-for task in context insights map editions; do node "scripts/test-meeting-$task.mjs"; done
+for task in context insights map editions follow; do node "scripts/test-meeting-$task.mjs"; done
 python3 scripts/test-editorial-meeting.py
 python3 scripts/test-assistant-http.py
 python3 scripts/test-meeting-autorecovery.py
