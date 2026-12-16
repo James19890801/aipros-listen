@@ -2,6 +2,14 @@ import {useEffect,useLayoutEffect,useRef,useState,type ButtonHTMLAttributes} fro
 import {createPortal} from "react-dom";
 
 const icons={
+  calendar:<><rect x="3.5" y="5" width="17" height="16" rx="3"/><path d="M7.5 3v4m9-4v4M4 10h16"/></>,
+  duration:<><circle cx="12" cy="12" r="9"/><path d="M12 6.8v5.5l3.6 2"/></>,
+  notes:<><rect x="4.5" y="3" width="15" height="18" rx="3"/><path d="M8.5 8h7m-7 4h7m-7 4h4"/></>,
+  risk:<><path d="M10.3 4.6a2 2 0 0 1 3.4 0l8 13.1a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3zM12 9v4m0 3.5h.01"/></>,
+  decision:<><circle cx="12" cy="12" r="9"/><path d="m8 12 2.6 2.6L16 9.2"/></>,
+  tasks:<path d="M10 6h10m-10 6h10m-10 6h10M3 5.6l1.4 1.5L7 4m-4 8 1.4 1.4L7 10m-4 8 1.4 1.4L7 16"/>,
+  forward:<path d="M5 12h14m-6-6 6 6-6 6"/>,
+
   day:<><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></>,
   night:<path d="M20.5 14.5A9 9 0 019.5 3.4a9 9 0 1011 11.1Z"/>,
   system:<><rect x="2.5" y="4" width="19" height="13.5" rx="2"/><path d="M12 18v3m-4 0h8"/></>,

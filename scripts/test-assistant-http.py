@@ -20,6 +20,15 @@ class Model(http.server.BaseHTTPRequestHandler):
     content=dict(text='只做第一阶段，周五 16:30 前验收，金额 1200 元。')
    elif '回答问题' in st:
     assert '验收' in body and '1200' in body
+    if json.loads(b).get("stream"):
+     self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
+     for word in ['金额为 ', '1200 元。']:
+      frame=('data: '+json.dumps({'choices':[{'delta':{'content':word,'reasoning_content':'private'}}]},ensure_ascii=False)+'\r\n\r\n').encode()
+      self.wfile.write(frame[:frame.find(word.encode())+1]);self.wfile.flush()
+      self.wfile.write(frame[frame.find(word.encode())+1:]);self.wfile.flush()
+      time.sleep(.18)
+     if '模拟断流' not in body:self.wfile.write(b'data: [DONE]\n\n')
+     return
     content='金额为 1200 元。'
    elif '归纳重点' in st or '详细纪要' in st: content='周五验收第一阶段。'
    else: raise AssertionError('unexpected task')
@@ -83,6 +92,28 @@ with tempfile.TemporaryDirectory(prefix='assistant-test-') as d:
   assert m['edition']['transcript'][0]['topic']=='验收'
   turn=req(mp+'/questions',{'question':'验收金额是多少？'})['turns'][-1]
   assert '1200' in turn['answer']
+  def stream(question=None):
+   payload=json.dumps({'question':question}).encode() if question else None
+   return opener.open(urllib.request.Request(base+mp+'/questions',payload,{'Content-Type':'application/json','Accept':'text/event-stream'}),timeout=5)
+  with stream("请核对验收金额") as first:
+   assert first.headers.get_content_type()=="text/event-stream"
+   assert first.readline().strip()==b'event: start'
+   first.readline();first.readline()
+   assert first.readline().strip()==b'event: delta'
+   assert json.loads(first.readline()[6:])['text']=='金额为 '
+   assert req(mp+'/questions')['pending']
+   with stream() as resumed:
+    assert resumed.readline().strip()==b'event: start'
+    assert json.loads(resumed.readline()[6:])['text'].startswith("金额为 ")
+    assert b'event: done' in resumed.read()
+   tail=first.read().decode()
+   assert '1200 元。' in tail and 'event: done' in tail and 'private' not in tail
+  assert len(req(mp+'/questions')['turns'])==2
+  with stream("模拟断流") as broken:
+   events=broken.read()
+   assert b'event: failed' in events and b'event: done' not in events
+  assert req(mp+'/questions')['pending']==False and len(req(mp+'/questions')['turns'])==2
+  print('PASS split UTF-8, incremental SSE, rejoin, no private metadata, truncated answer discarded')
   line=m['lines'][0]
   edit=req(mp+'/polish',{'key':line['key']})
   assert edit['source']==line['text'] and edit['text']!=line['text']

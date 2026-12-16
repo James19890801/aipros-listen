@@ -1,3 +1,4 @@
+import {HistoryDelete,clearMeetingCache,type HistoryTarget} from "../components/HistoryDelete";
 import {readMeeting} from "../lib/meeting-reads";
 import {PaneDividers} from "../components/PaneDividers";
 import {PolishLine,useTopicMap} from "../components/TopicMap";
@@ -5,10 +6,10 @@ import {MeetingProgress,noteStep,type Recovery} from "../components/MeetingProgr
 import {useDisplay} from "../lib/listening-display";
 import {PassageTools,HighlightMenu,locate,useHighlights,useReadAlong,useTabIndicator} from "../components/MeetingNavigator";
 import {tr,language,setLanguage,useLanguage} from "../lib/listening-locale";
-import { useEffect,useLayoutEffect,useRef,useState,useCallback,type FormEvent } from "react";
+import { Fragment,useEffect,useLayoutEffect,useRef,useState,useCallback,type FormEvent } from "react";
 import {Action,Glyph,Hints} from "../components/ListeningControls";
 import { Link } from "react-router-dom";
-import { api,type User } from "../lib/api";
+import { api,ApiError,type User } from "../lib/api";
 import { Button,Input,Select } from "../components/ui";
 import { MicPreflight } from "../components/MicPreflight";
 import { MeetingActions,type MeetingAction } from "../components/MeetingActions";
@@ -33,13 +34,21 @@ function shortDate(at:number){
  const date=new Date(at);
  return date.toLocaleDateString(language(),{year:date.getFullYear()!==new Date().getFullYear()?"numeric":undefined,month:"short",day:"numeric"});
 }
+function dayLabel(at:number,today:Date){
+ const date=new Date(at);
+ if(date.toDateString()===today.toDateString())return tr("今天");
+ const yesterday=new Date(today);
+ yesterday.setDate(today.getDate()-1);
+ return date.toDateString()===yesterday.toDateString()?tr("昨天"):shortDate(at);
+}
 function HistoryLabel({item,recording}:{item:Entry;recording:boolean}){
  const date=new Date(item.started);
  const hour=date.toLocaleTimeString(language(),{hour:"2-digit",minute:"2-digit",hour12:false});
- if(recording&&!item.stopped)return <><strong>{defaultName(item.title)?tr("实时转写"):item.title}</strong><time dateTime={date.toISOString()}>{shortDate(item.started)} · {hour}</time></>;
- const title=defaultName(item.title)?(item.stopped?tr("会议记录"):tr("正在记录")):item.title;
+
+ const title=defaultName(item.title)?(item.stopped?tr("会议记录"):recording?tr("实时转写"):tr("正在记录")):item.title;
  return <>
-  <time dateTime={date.toISOString()}>{shortDate(item.started)} · {hour}<span>{item.stopped?Math.max(1,Math.round((item.stopped-item.started)/60000))+(" "+tr("分钟")):recording?tr("录音中"):tr("未结束")}</span></time>
+  <time dateTime={date.toISOString()}>{hour}</time>
+  <span className="lt-length">{item.stopped?Math.max(1,Math.round((item.stopped-item.started)/60000))+(" "+tr("分钟")):recording?tr("录音中"):tr("未结束")}</span>
   <strong>{title}</strong>
   <span className="lt-abstract">{item.abstract||(item.stage==="failed"?tr("纪要暂未生成"):item.stopped?(item.stage==="ready"?tr("查看会议记录"):tr("正在整理会议内容…")):tr("实时转写中"))}</span>
  </>;
@@ -219,6 +228,9 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
    window.clearTimeout(actionTimer.current);setActionNotice(message);
    actionTimer.current=window.setTimeout(()=>setActionNotice(""),3000);
  }
+ const [historyTarget,setHistoryTarget]=useState<HistoryTarget|null>(null);
+ const closeHistoryMenu=useCallback(()=>setHistoryTarget(null),[]);
+ const deleted=useRef(new Set<string>());
  const [query,setQuery]=useState("");
  const [search,setSearch]=useState<{key:string;items:Entry[];more:boolean;fallback:boolean}|null>(null);
  const [searchError,setSearchError]=useState("");
@@ -254,6 +266,8 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
        const r=await fetch(M+"?q="+encodeURIComponent(key),{signal:abort.signal,cache:"no-store"});
        if(!r.ok)throw new Error(tr("搜索暂不可用"));
        const data=await r.json() as {meetings:Entry[];matchedQuery?:string;hasMore?:boolean};
+       if(abort.signal.aborted)return;
+       data.meetings=data.meetings.filter(m=>!deleted.current.has(m.id));
        if(data.matchedQuery===key)setSearch({key,items:data.meetings,more:!!data.hasMore,fallback:false});
        else setSearch({key,items:data.meetings.filter(m=>(m.title+" "+new Date(m.started).toLocaleString("zh-CN",{hour12:false})).toLowerCase().includes(key.toLowerCase())),more:false,fallback:true});
      }catch(e){if(!abort.signal.aborted)setSearchError(errorText(e));}
@@ -300,7 +314,9 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
   try{
    let id=selection.current;
    if(!liveOnly||!id){
-     const l=await api<{meetings:Entry[]}>(M,{timeout:6000});setList(l.meetings);
+     const l=await api<{meetings:Entry[]}>(M,{timeout:6000});
+     l.meetings=l.meetings.filter(m=>!deleted.current.has(m.id));
+     setList(l.meetings);
      id=selection.current || l.meetings.find(m=>!m.stopped)?.id || l.meetings.find(m=>m.id===resume.id)?.id || l.meetings[0]?.id || null;
      if(!id){setLoaded(true);setOffline(false);return;}
      if(!selection.current){selection.current=id;setSelected(id);}
@@ -318,7 +334,16 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
      d.lines.forEach(l=>merged.set(l.key,l));
      return {...d,lines:[...merged.values()].sort((a,b)=>a.at-b.at||a.key.localeCompare(b.key))};
    });
-  }catch{setOffline(true);}
+  }catch(error){
+    if(error instanceof ApiError&&error.status===404&&startedSelection&&startedSelection===selection.current&&!live.current){
+      // A different tab may have deleted this meeting during a refresh.
+      deleted.current.add(startedSelection);
+      selection.current=null;transcriptCursor.current=null;setDetail(null);setSelected(null);
+      setList(rows=>rows.filter(m=>m.id!==startedSelection));
+      setSearch(prev=>prev?{...prev,items:prev.items.filter(m=>m.id!==startedSelection)}:prev);
+      setHistoryTarget(prev=>prev?.item.id===startedSelection?null:prev);
+    }else if(startedSelection===selection.current)setOffline(true);
+  }
   finally{
     updating.current=false;
     const again=refreshQueued.current;refreshQueued.current=false;
@@ -338,8 +363,11 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
    }catch{setStatus(tr("已停止录音；结束确认会在服务恢复后补交。"));}
    finally{stopBusy.current=false;}
  };
+ // The mount/online recovery scan briefly takes the same lock as Record.
+ // Share its completion so an immediate click does not look like a second tab.
+ const localScan=useRef<Promise<void>|null>(null);
  const recover=async()=>{
-   if(live.current)return;
+   if(live.current||localScan.current)return;
    const run=async()=>{
      for(const item of await scanRecoverable(true)){
        if(recovered.current.has(item.meta.localId))continue;
@@ -358,8 +386,11 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
      }
    };
    try{
-     if(navigator.locks)await navigator.locks.request("tributary-microphone",{ifAvailable:true},async l=>{if(l)await run();});
+     if(!navigator.locks)return;
+     localScan.current=navigator.locks.request("tributary-microphone",{ifAvailable:true},async l=>{if(l)await run();}).then(()=>{});
+     await localScan.current;
    }catch(e){setError(errorText(e));}
+   finally{localScan.current=null;}
  };
  useEffect(()=>{
    void refresh();void recover();void syncStop();
@@ -403,7 +434,7 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
    return ()=>{source?.close();document.removeEventListener("visibilitychange",resume);clearInterval(timer);clearInterval(painted);};
  },[phase,selected]);
  function focus(id:string){
-   if(live.current&&live.current.id!==id)return;
+   if(deleted.current.has(id)||(live.current&&live.current.id!==id))return;
    setError("");setStatus("");
    selection.current=id;transcriptCursor.current=null;setSelected(id);setDetail(null);setTemplateDirty(false);setShowAll(false);void refresh();
  }
@@ -417,6 +448,11 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
   setPhase("starting");setError("");setHealth(null);setStatus("");setSignal("checking");quietFrames.current=0;setMicLabel("");
   let capture:MeetingCapture|undefined, release:(()=>void)|undefined, id:string|undefined;
   try{
+   const scan=localScan.current;
+   if(scan){
+     const ready=await Promise.race([scan.then(()=>true,()=>true),new Promise<false>(done=>setTimeout(()=>done(false),1500))]);
+     if(!ready)throw Error(tr("正在检查上次录音，请稍后再试。"));
+   }
    release=await acquire();
    const quota=await navigator.storage?.estimate?.();
    if(quota?.quota&&quota.quota-(quota.usage||0)<520e6)throw new Error(tr("浏览器可用空间不足，暂不开始长录。"));
@@ -635,7 +671,28 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
    });
  }
  const searched=search?.key===query.trim()?search:null;
+ const today=new Date();
  const historyItems=query.trim()?searched?.items??[]:list;
+ function removedMeeting(id:string,pending:boolean){
+   closeHistoryMenu();
+   deleted.current.add(id);lastMode.current.delete(id);
+   setList(prev=>prev.filter(m=>m.id!==id));
+   setSearch(prev=>prev?{...prev,items:prev.items.filter(m=>m.id!==id)}:prev);
+   if(selection.current===id){
+     pausePlayback();setPolish(null);
+     const index=historyItems.findIndex(m=>m.id===id);
+     const next=historyItems[index+1]??historyItems[index-1]??list.find(m=>m.id!==id);
+     if(next)focus(next.id);
+     else{
+       selection.current=null;transcriptCursor.current=null;
+       setSelected(null);setDetail(null);setTemplateDirty(false);setShowAll(false);
+       setError("");setStatus("");setQuery("");void refresh();
+     }
+   }else void refresh();
+   void clearMeetingCache(user.id,id).then(()=>{
+     notifyAction(pending?tr("会议已删除，部分录音文件将在后台重试清理。"):tr("会议已删除"));
+   }).catch(()=>notifyAction(tr("会议已删除，浏览器缓存未能全部清理。")));
+ }
  const transcriptText=()=>d?(d.interrupted?(tr("【音频存在中断】")+"\n"):"")+d.lines.map(l=>timecode(l.at)+" "+l.text).join("\n"):"";
  const onCopy=async(raw:boolean)=>{
    try {
@@ -743,14 +800,15 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
  return (
  <div lang={locale} data-tone={display.tone} data-scale={display.scale} data-library={historyVisible&&(!activeCapture||starting)} data-live={liveView} className={"meeting-shell ears-shell ears-fixed bg-ink text-gray-100"}>
   <Hints/>
+  {historyTarget&&<HistoryDelete target={historyTarget} close={closeHistoryMenu} removed={removedMeeting}/>}
   {actionNotice&&<div role="status" className="lt-toast">{actionNotice}</div>}
   <header className="ears-bar"><div className="ears-bar-inner">
    <div className="flex min-w-0 items-center gap-2.5">
     <button ref={historyButton} className="ears-rail-toggle lt-action" data-hint={historyVisible?tr("收起侧栏"):tr("展开侧栏")} type="button" aria-label={historyVisible?tr("收起历史会议"):tr("展开历史会议")} aria-controls="recordings" aria-expanded={historyVisible} onClick={()=>{if(narrow)setAssistant(false);toggleHistory(!historyVisible);}}>
      <Glyph icon="panel"/>
     </button>
-    {liveView?meetingTitle:<><img className="ears-mark" src={new URL("../lingting.png",import.meta.url).href} alt="" width={30} height={30}/>
-    <span className="truncate text-[15px] font-semibold">{tr("聆听")}</span></>}
+    {liveView?meetingTitle:<div className="lt-identity"><img className="ears-mark" src={new URL("../lingting.png",import.meta.url).href} alt="" width={30} height={30}/>
+    <div><strong>{tr("聆听")}</strong><span>{tr("听见重点，跟进行动")}</span></div></div>}
    </div>
    <div className="ears-top-actions">
      {liveView&&meetingTools}
@@ -817,9 +875,18 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
     <div className="ears-history-scroll" role="region" aria-label={tr("历史会议列表")}>
      {query.trim()&&(searchError?<p className="ears-history-note" role="alert">{searchError}</p>:!searched?<p className="ears-history-note" role="status">{tr("正在搜索…")}</p>:searched.items.length===0?<p className="ears-history-note">{tr("没有匹配的会议。")}</p>:null)}
      {searched?.fallback&&<p className="ears-history-note">{tr("暂时仅搜索最近会议。")}</p>}
-     {historyItems.map(m=><button key={m.id} aria-current={selected===m.id?"page":undefined} disabled={activeCapture&&selected!==m.id} onClick={()=>{if(selection.current!==m.id)focus(m.id);if(narrow)toggleHistory(false,true);}} className={"ears-history-item "+(selected===m.id?"selected":"")}>
-      <HistoryLabel item={m} recording={phase==="recording"}/></button>)}
-     {!query.trim()&&!list.length&&<p className="ears-history-note">{tr("录完的会议会出现在这里。")}</p>}
+     {historyItems.map((m,i)=><Fragment key={m.id}>
+      {(!i||new Date(historyItems[i-1].started).toDateString()!==new Date(m.started).toDateString())&&
+       <h3 className="lt-day" title={shortDate(m.started)}>{dayLabel(m.started,today)}</h3>}
+      <button onContextMenu={e=>{
+        e.preventDefault();
+        if(!m.stopped||activeCapture)return;
+        const trigger=e.currentTarget,rect=trigger.getBoundingClientRect();
+        const keyboard=e.clientX===0&&e.clientY===0;
+        setHistoryTarget({item:{id:m.id,title:defaultName(m.title)?tr("会议记录"):m.title,started:m.started},trigger,x:keyboard?rect.left+12:e.clientX,y:keyboard?rect.bottom:e.clientY});
+      }} aria-haspopup={m.stopped&&!activeCapture?"menu":undefined} aria-current={selected===m.id?"page":undefined} disabled={activeCapture&&selected!==m.id} onClick={()=>{if(selection.current!==m.id)focus(m.id);if(narrow)toggleHistory(false,true);}} className={"ears-history-item "+(selected===m.id?"selected":"")}>
+      <HistoryLabel item={m} recording={phase==="recording"}/></button></Fragment>)}
+     {!query.trim()&&!list.length&&<p className="ears-history-note">{tr("录音结束后，在这里回看会议。")}</p>}
      {searched?.more&&<p className="ears-history-note">{tr("显示前 60 条，输入更具体的名称或日期可缩小范围。")}</p>}
     </div>
    </aside>}
@@ -828,7 +895,10 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
     {!liveView&&!(firstMeeting&&(!activeCapture||starting))&&<header className="ears-doc-head" ref={recordPanel}>
      <div className="ears-title-row">
       <div className="min-w-0">
-       <div className="meeting-eyebrow"><span aria-hidden="true" className={phase==="recording"?"ears-state live":"ears-state"}></span>{phase==="recording"?(tr("正在录音")):saving?tr("正在保存"):resumable?tr("录音未结束"):d?.stopped?shortDate(d.started)+" · "+new Date(d.started).toLocaleTimeString(language(),{hour:"2-digit",minute:"2-digit",hour12:false})+" · "+Math.max(1,Math.round((d.stopped-d.started)/60000))+(" "+tr("分钟")):tr("会议录音")}</div>
+       <div className="meeting-eyebrow"><span aria-hidden="true" className={phase==="recording"?"ears-state live":"ears-state"}></span>{phase==="recording"?(tr("正在录音")):saving?tr("正在保存"):resumable?tr("录音未结束"):d?.stopped?<span className="lt-meta">
+         <time dateTime={new Date(d.started).toISOString()}><Glyph icon="calendar"/>{shortDate(d.started)}　{new Date(d.started).toLocaleTimeString(language(),{hour:"2-digit",minute:"2-digit",hour12:false})}</time>
+         <span><Glyph icon="duration"/>{Math.max(1,Math.round((d.stopped-d.started)/60000))} {tr("分钟")}</span>
+       </span>:tr("会议录音")}</div>
        {meetingTitle}
       </div>
       {meetingTools}
@@ -888,7 +958,8 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
       {phase==="recording"&&signal==="stalled"&&<p role="alert" className="ears-pane-notice text-rec">{tr("没有收到新音频，请检查麦克风，先不要关闭页面。")}</p>}
       {resumable&&<div className="ears-pane-actions">{<Button onClick={()=>void begin(active??undefined)} disabled={!active}>{tr("继续录一段")}</Button>}<Button variant="ghost" onClick={closeOrphan}>{tr("结束这场会议")}</Button></div>}
       {loaded&&(!selected||d)&&(starting||(!activeCapture&&!active))&&(showName||showAudioSettings||!d)&&<div className="ears-session-options">
-       {!d&&<div className="lt-first"><Glyph icon="mic"/><h1>{tr("记录第一场会议")}</h1><p>{tr("录音时查看实时转写和洞察，结束后自动生成分层纪要。")}</p>{firstMeeting&&startButton}</div>}
+       {!d&&<div className="lt-first"><div aria-hidden="true" className="lt-wave">{[4,7,5,12,8,20,34,19,10,27,48,30,14,23,11,6,13,7,4].map((height,i)=><i key={i} style={{height}}/>)}</div>
+        <h1>{tr("记录第一场会议")}</h1><p>{assistantEnabled?tr("会中抓重点，会后看纪要、跟进待办。"):tr("录音保存在本机。配置转写和总结后，会议结束时会自动生成纪要。")}</p>{firstMeeting&&startButton}</div>}
        {<button className="ears-quiet" onClick={()=>setShowName(!showName)} aria-expanded={showName}><span aria-hidden="true">{showName?"−":"+"}</span> {title||tr("添加会议名")}</button>}
        {showName&&<Input className="mt-2 max-w-sm" aria-label={tr("下一场会议名称")} placeholder={tr("例如：项目周会")} value={title} onChange={e=>setTitle(e.target.value)}/>}
        {showAudioSettings&&<label className="mt-3 block max-w-xs text-sm">{tr("麦克风")}<Select value={mic} onChange={setMic} options={[{value:"",label:tr("系统默认输入")},...devices.map((m,i)=>({value:m.deviceId,label:m.label||((tr("音频输入")+" ")+(i+1))}))]}/></label>}
@@ -925,7 +996,7 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
     {limited>0&&<p className="lt-limited">{locale==="en"?`${limited} unedited ${limited===1?"passage was":"passages were"} excluded from notes. See the transcript.`:`${limited} 段未整理，未纳入纪要。请在逐字稿中核对。`}</p>}
     {progress&&<MeetingProgress step={progress} lines={d.lines} marked={marks.active} previous={!!d.summary}
       jump={jumpToSource} stamp={timecode} read={()=>chooseTab("transcript")} recover={recoverNotes} busy={!!recovering}/>}
-    {showTemplate&&<><label htmlFor="meeting-template" className="mt-5 block text-sm text-gray-300">{tr("本场总结模板 · 可直接写字")}</label>
+    {showTemplate&&<><label htmlFor="meeting-template" className="mt-5 block text-sm text-gray-300">{tr("这场会议的纪要要求")}</label>
      <textarea id="meeting-template" rows={4} className="mt-2 w-full rounded-lg border border-edge bg-ink/65 p-3 text-sm leading-6" value={template} onChange={e=>{setTemplateDirty(true);setTemplate(e.target.value);}}/>
      <div className="mt-3 flex flex-wrap gap-2"><Button onClick={()=>void saveTemplate()} disabled={!template.trim()||d.summaryState==="running"||(d.summaryState==="pending_remote"&&!templateDirty)}>{d.stopped&&!finalNotReady?tr("按此模板重新生成"):tr("保存本场模板")}</Button></div>
     </>}
@@ -942,7 +1013,7 @@ export function LocalMeetingPage({user,onLogout}:{user:User;onLogout:()=>void}){
      </section>)}
     </div>:currentBody?<MeetingSummary value={currentBody} paper={paper}/>:null}
     {edition&&mode==="overview"&&<nav className="lt-index" aria-label={tr("章节速览")}>
-       <button onClick={()=>chooseTab("chapters")}>{tr("章节速览")} <span>{tr("查看全部")} · {edition.chapters.length} <Glyph icon="next"/></span></button>
+       <button onClick={()=>chooseTab("chapters")}><strong>{tr("章节速览")} <small>{edition.chapters.length}</small></strong><span>{tr("查看全部")} <Glyph icon="next"/></span></button>
        {edition.chapters.map((c,i)=><button key={i} onClick={()=>openChapter(i)} data-hint={tr("定位章节")+" · "+timecode(c.at)}><em aria-hidden="true">{String(i+1).padStart(2,"0")}</em><span>{c.title}</span><b>↗</b></button>)}
     </nav>}
 

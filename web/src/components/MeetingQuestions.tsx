@@ -1,3 +1,4 @@
+import {readAnswer,type History,type PartialAnswer} from "../lib/question-stream";
 import {MeetingFollow} from "./MeetingFollow";
 import {readMeeting} from "../lib/meeting-reads";
 import {TopicMap,type Chapters,type MapResponse} from "./TopicMap";
@@ -8,7 +9,6 @@ import { createPortal } from "react-dom";
 import { api } from "../lib/api";
 import { MeetingSummary } from "./MeetingSummary";
 
-type History = {turns:{question:string;answer:string}[];pending:boolean};
 type Insight={id:number;at:number;focus:string;text:string};
 type Feed={items:Insight[];pending:boolean;failed?:boolean};
 export type Prefs={enabled:boolean;focus:string;seconds:number;position:"top"|"bottom"};
@@ -75,6 +75,10 @@ export function MeetingQuestions({map,chapters,quote,drafts,id,live,hasText,pref
   const [readError,setReadError]=useState(false);
   const [showPrompts,setShowPrompts]=useState(false);
   const [sent,setSent]=useState("");
+  const [partial,setPartial]=useState<PartialAnswer>();
+  const active=useRef<AbortController|undefined>(undefined);
+  const stick=useRef(true);
+  useEffect(()=>()=>active.current?.abort(),[]);
   const [draft,setDraft]=useState(()=>drafts.get(id)??"");
   useEffect(()=>{if(draft)drafts.set(id,draft);else drafts.delete(id);},[draft,drafts,id]);
   const [error,setError]=useState("");
@@ -100,7 +104,7 @@ export function MeetingQuestions({map,chapters,quote,drafts,id,live,hasText,pref
     setDraft(value=>[value,"“"+quote.text+"”\n"].filter(Boolean).join("\n"));
     requestAnimationFrame(()=>{const el=field.current;if(el){el.focus({preventScroll:true});el.setSelectionRange(el.value.length,el.value.length)}});
   },[quote]);
-  const busy=!!sent||!!history?.pending;
+  const busy=!!sent||!!history?.pending||!!partial;
   useEffect(()=>{
     function quickAsk(e:KeyboardEvent){
       if(e.defaultPrevented||e.isComposing||e.repeat||e.altKey||e.shiftKey||!(e.metaKey||e.ctrlKey)||e.key!=="/")return;
@@ -118,17 +122,31 @@ export function MeetingQuestions({map,chapters,quote,drafts,id,live,hasText,pref
   },()=>setFeed(f=>({...f,pending:false,failed:true}))),[base,live,prefs.enabled]);
   useEffect(()=>{
     if(!open||sent)return;
-    return readMeeting<History>(base+"/questions",data=>{
-      setHistory(data);setReadError(false);
-      if(data.pending)return 2000;
-    },()=>setReadError(true));
+    const controller=new AbortController();
+    const {signal}=controller;
+    async function load(){
+      try{
+        const snapshot=await api<History>(base+"/questions",{timeout:7500});
+        if(signal.aborted||active.current)return;
+        setHistory(snapshot);setReadError(false);setPartial(undefined);
+        if(snapshot.pending){
+          const result=await readAnswer(base+"/questions",undefined,p=>{if(!signal.aborted)setPartial(p);},signal);
+          if(!signal.aborted){setHistory(result);setPartial(undefined);setError("");}
+        }
+      }catch{
+        if(!signal.aborted){setPartial(undefined);setReadError(true);}
+      }
+    }
+    void load();
+    return ()=>controller.abort();
   },[open,base,sent,reload]);
+  useEffect(()=>{if(open&&section==="qa")stick.current=true;},[open,section]);
   useEffect(()=>{
     if(open&&section==="qa"){
-      if(history?.turns.length||busy)end.current?.scrollIntoView({block:"nearest"});
+      if(stick.current&&(history?.turns.length||busy))end.current?.scrollIntoView({block:"nearest"});
       if(!busy&&document.activeElement?.closest(".lt-ticker,.lt-ai"))field.current?.focus({preventScroll:true});
     }
-  },[open,section,history,sent,busy]);
+  },[open,section,history,sent,busy,partial]);
   useEffect(()=>{
     if(!open)return;
     const previous=document.activeElement as HTMLElement|null;
@@ -150,13 +168,22 @@ export function MeetingQuestions({map,chapters,quote,drafts,id,live,hasText,pref
     };
   },[open,toggle]);
   async function ask(value:string,fromDraft=false){
-    const question=value.trim();if(!question||busy||!hasText)return;
+    const question=value.trim();if(!question||busy||active.current||!hasText)return;
     setShowPrompts(false);
     if(question.length>2000){setError(tr('问题过长，请精简后发送。'));return;}
     toggle(true);setSection("qa");setReadError(false);setSent(question);setError("");if(fromDraft)setDraft("");
-    try{setHistory(await api<History>(base+"/questions",{body:{question},timeout:220000}));}
-    catch(e){setError(e instanceof Error?e.message:tr("发送失败，请重试"));setDraft(old=>old||question);}
-    finally{setSent("");}
+    const controller=new AbortController();
+    active.current=controller;stick.current=true;setPartial(undefined);
+    const timer=setTimeout(()=>controller.abort(),220000);
+    try{
+      const result=await readAnswer(base+"/questions",question,setPartial,controller.signal);
+      setHistory(result);
+    }catch(e){
+      setError(e instanceof Error&&e.name==="Error"?e.message:tr("问答连接中断，请重试"));
+      setDraft(old=>old||question);
+    }finally{
+      clearTimeout(timer);active.current=undefined;setPartial(undefined);setSent("");
+    }
   }
   function follow(i:Insight){
     void ask((tr("展开")+" ")+fmt(i.at)+(" "+tr("的洞察，给出原文依据和建议追问。")+"\n")+i.text);
@@ -164,8 +191,9 @@ export function MeetingQuestions({map,chapters,quote,drafts,id,live,hasText,pref
   const openQuestions=map.graph?.topics.filter(t=>t.question).length??0;
   const last=pinned??feed.items.at(-1);
   const visible=live&&prefs.enabled&&last&&last.id>hidden;
-  const suggestions=[tr("帮我洞察这场会议"),tr("目前有哪些问题和风险？"),live?tr("接下来值得追问什么？"):tr("我们做了哪些决定？"),tr("谁负责什么，何时完成？")];
-  const prompts=<div className="lt-prompts">{suggestions.map(q=><button type="button" key={q} disabled={!hasText||busy} onClick={()=>void ask(q)}>{q}<span aria-hidden="true">↗</span></button>)}</div>;
+  const suggestions=[live?tr("刚才讨论了哪些重点？"):tr("用三句话回顾这场会议"),tr("还有哪些风险没解决？"),live?tr("接下来值得追问什么？"):tr("我们做了哪些决定？"),tr("谁负责什么，何时完成？")];
+  const promptIcons=["notes","risk",live?"chat":"decision","tasks"] as const;
+  const prompts=<div className="lt-prompts">{suggestions.map((q,i)=><button type="button" key={q} disabled={!hasText||busy} onClick={()=>void ask(q)}><Glyph icon={promptIcons[i]}/>{q}<span aria-hidden="true"><Glyph icon="forward"/></span></button>)}</div>;
   return <>
     {host&&visible&&createPortal(<div className={"lt-float "+prefs.position}
       onMouseEnter={()=>setPinned(last)} onMouseLeave={()=>setPinned(undefined)}>
@@ -186,14 +214,16 @@ export function MeetingQuestions({map,chapters,quote,drafts,id,live,hasText,pref
         </div>
           <button aria-label={tr("关闭问答")} data-hint={tr("关闭问答")} onClick={()=>toggle(false)}>×</button></header>
         {section==="qa"?<>
-          <div key="answers" className="lt-conversation" aria-live="polite">
+          <div key="answers" className="lt-conversation" aria-live="polite" aria-busy={busy}
+            onScroll={e=>{const box=e.currentTarget;stick.current=box.scrollHeight-box.scrollTop-box.clientHeight<48;}}>
             {history&&!history.turns.length&&!busy&&<div className="lt-suggestions"><div className="lt-gem"><Spark/></div>
-              <h3>{tr("问问这场会议")}</h3>
-              <p>{live?tr("随时问刚才说了什么，或让我找出分歧、风险和下一步。"):tr("可以查本场原话、梳理决定和待办。点回答中的时间就能回到现场。")}</p>
+              <h3>{live?tr("刚才聊到哪了？"):tr("想回顾哪一点？")}</h3>
+              <p>{live?tr("随时提问，跟上讨论，也可以回看刚才的原话。"):tr("问决定、查分工，点击回答里的时间就能回到原话。")}</p>
               {prompts}</div>}
             {history?.turns.map((t,i)=><div key={i}><p className="lt-mine">{t.question}</p><MeetingSummary value={t.answer}/>{citations(t.answer).map(at=><button className="lt-source" key={at} onClick={()=>jump(at)}>{tr("查看原文 ·")} {fmt(at)}</button>)}</div>)}
-            {sent&&<p className="lt-mine">{sent}</p>}
-            {busy&&!readError&&<p role="status" className="lt-wait">{tr("正在核对本场原文…")}</p>}
+            {(sent||partial)&&<p className="lt-mine">{sent||partial?.question}</p>}
+            {partial?.text&&<div className="lt-streaming"><MeetingSummary value={partial.text}/></div>}
+            {busy&&!partial?.text&&!readError&&<p role="status" className="lt-wait">{tr("正在核对本场原文…")}</p>}
             {readError&&<p role="status">{tr("未能读取问答。")} <button onClick={()=>reloadHistory(n=>n+1)}>{tr("重新加载")}</button></p>}
             {error&&<p role="alert" className="text-rec">{error}</p>}<div ref={end}/>
           </div>
@@ -202,9 +232,9 @@ export function MeetingQuestions({map,chapters,quote,drafts,id,live,hasText,pref
             {showPrompts&&<><p>{tr("仅根据本场已转写内容回答")}</p>{prompts}</>}
           </div>}
           <form onSubmit={e=>{e.preventDefault();void ask(draft,true);}}>
-            <textarea ref={field} placeholder={tr("问点别的…")} aria-label={tr("问题")} aria-keyshortcuts="Meta+/ Control+/" rows={1} maxLength={2000} value={draft}
+            <textarea ref={field} placeholder={tr("输入关于本场会议的问题…")} aria-label={tr("问题")} aria-keyshortcuts="Meta+/ Control+/" rows={1} maxLength={2000} value={draft}
               onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();void ask(draft,true);}}}/>
-            <div><span>{draft.length>2000?tr("问题过长，请精简后发送。"):hasText?tr("仅根据本场已转写内容回答"):live?tr("等待第一句原文后即可提问"):tr("转写暂不可用")}</span>{hasText&&!draft&&<kbd aria-hidden="true">⌘ /</kbd>}<button aria-label={tr("发送问题")} data-hint={tr("发送问题 ↵")} disabled={!hasText||busy||!draft.trim()||draft.length>2000}>↑</button></div>
+            <div><span>{draft.length>2000?tr("问题过长，请精简后发送。"):hasText?tr("仅根据本场已转写内容回答"):live?tr("等待第一句原文后即可提问"):tr("转写暂不可用")}</span>{hasText&&!draft&&<kbd aria-hidden="true">⌘ /</kbd>}<button aria-label={tr("发送问题")} data-hint={tr("发送问题 ↵")} disabled={!hasText||busy||!draft.trim()||draft.length>2000}><Glyph icon="send"/></button></div>
           </form>
         </>:section==="follow"?<MeetingFollow key={base} base={base} live={live} jump={jump}/>:section==="map"?<TopicMap choice={choice} choose={choose} data={map} chapters={chapters} feed={feed.items} live={live} enabled={prefs.enabled} busy={busy||!hasText} jump={jump} ask={q=>void ask(q)}/>:<div key="feed" className="lt-conversation">
           {feed.pending&&<p className="lt-wait">{tr("正在整理新洞察…")}</p>}

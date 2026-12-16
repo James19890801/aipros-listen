@@ -20,6 +20,7 @@ import "./pages/workspace.css";
 import "./pages/appearance.css";
 import "./pages/meeting-progress.css";
 import "./pages/topic-map.css";
+import "./pages/finish.css";
 import {initialTone} from "./lib/listening-display";
 import {tr} from "./lib/listening-locale";
 
